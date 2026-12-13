@@ -14,6 +14,8 @@ import SearchInput from '@/components/shared/SearchInput';
 import StoreName from '@/components/shared/StoreName';
 import useDeleteFlow from '@/components/shared/useDeleteFlow';
 import SaleForm from '@/components/sales/SaleForm';
+import { productItemsTotal } from '@/lib/logic/otherProducts.js';
+import TransactionItems from '@/components/shared/TransactionItems';
 
 export default function Sales() {
   const { t, num, money, date } = useLang();
@@ -27,14 +29,15 @@ export default function Sales() {
   const rows = data.sales.filter((s) => matchesStore(model.storeById[s.store_id], query));
   const totals = {
     date: t('סה״כ', 'Total'),
-    units: num(rows.reduce((sum, s) => sum + (s.total_units || 0), 0)),
+    units: num(rows.reduce((sum, s) => sum + Number(s.total_units || 0) + productItemsTotal(s.other_product_items), 0)),
     value: money(rows.reduce((sum, s) => sum + (s.total_value || 0), 0)),
   };
   const columns = [
     { key: 'date', header: t('תאריך', 'Date'), sort: (s) => s.sale_date, firstSort: 'desc', cell: (s) => date(s.sale_date) },
     { key: 'store', header: t('חנות', 'Store'), sort: (s) => model.storeById[s.store_id]?.name || '', cell: (s) => <StoreName store={model.storeById[s.store_id]} /> },
-    { key: 'units', header: t('יחידות', 'Units'), sort: (s) => s.total_units, cell: (s) => num(s.total_units) },
-    { key: 'price', header: t('מחיר ליחידה', 'Unit price'), cell: (s) => money(s.unit_price) },
+    { key: 'units', header: t('כל היחידות', 'Total units'), sort: (s) => Number(s.total_units || 0) + productItemsTotal(s.other_product_items), cell: (s) => num(Number(s.total_units || 0) + productItemsTotal(s.other_product_items)) },
+    { key: 'items', header: t('פריטים שנמכרו', 'Items sold'), cell: (sale) => <TransactionItems record={sale} products={data.otherProducts} /> },
+    { key: 'price', header: t('מחיר ממוצע למחברת', 'Avg. notebook price'), cell: (s) => money(s.unit_price) },
     { key: 'value', header: t('סכום לתשלום', 'Amount due'), sort: (s) => s.total_value, cell: (s) => money(s.total_value) },
     { key: 'actions', header: '', align: 'end', cell: (s) => <RowActions onEdit={() => setForm(s)} onDelete={() => del.ask(s)} /> },
   ];

@@ -12,7 +12,8 @@
         "type": "object",
         "properties": {
           "town": { "type": "string" },
-          "count": { "type": "integer" }
+          "count": { "type": "integer" },
+          "designated_store_id": { "type": "string" }
         },
         "required": ["town", "count"]
       }

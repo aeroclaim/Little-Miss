@@ -26,10 +26,16 @@
         "type": "object",
         "properties": {
           "serial_number": {
-            "type": "integer"
+            "type": ["integer", "string"]
           },
           "quantity": {
             "type": "integer"
+          },
+          "unit_price": {
+            "type": "number"
+          },
+          "line_value": {
+            "type": "number"
           }
         },
         "required": [
@@ -43,19 +49,20 @@
     },
     "unit_price": {
       "type": "number",
-      "description": "Price per notepad in ILS"
+      "description": "Average notebook price per unit in ILS"
     },
     "price_source": {
       "type": "string",
       "enum": [
         "tier",
         "manual",
+        "itemized",
         "none"
       ]
     },
     "tier_batch_size": {
       "type": "integer",
-      "description": "Batch size of the price tier that was applied"
+      "description": "Legacy batch size of the price tier that was applied"
     },
     "total_value": {
       "type": "number",
@@ -80,12 +87,28 @@
       "items": {
         "type": "object",
         "properties": {
-          "serial_number": { "type": "integer" },
+          "serial_number": { "type": ["integer", "string"] },
           "quantity": { "type": "integer" }
         },
         "required": ["serial_number", "quantity"]
       }
     },
+    "other_product_items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "product_id": { "type": "string" },
+          "quantity": { "type": "integer" },
+          "unit_price": { "type": "number" },
+          "line_value": { "type": "number" }
+        },
+        "required": ["product_id", "quantity"]
+      }
+    },
+    "other_product_units": { "type": "integer" },
+    "notebook_value": { "type": "number" },
+    "other_product_value": { "type": "number" },
     "notes": {
       "type": "string"
     }

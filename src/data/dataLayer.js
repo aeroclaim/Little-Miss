@@ -19,10 +19,13 @@
 //    dataLayer.resolveFileUrl(fileRef)      -> a URL the browser can play / open (e.g. an object URL)
 // ============================================================================
 import { base44 } from '@/api/base44Client';
+import { normalizeProductAvailability } from '@/lib/logic/productAvailability';
 
 const ENTITIES = {
   collections: 'Collection',
   products: 'Product',
+  otherProducts: 'OtherProduct',
+  otherProductOrders: 'OtherProductOrder',
   printOrders: 'PrintOrder',
   stores: 'Store',
   towns: 'Town',
@@ -35,6 +38,7 @@ const ENTITIES = {
   packageBatches: 'PackageBatch',
   packages: 'Package',
   expenses: 'Expense',
+  documents: 'Document',
 };
 const SETTINGS_ENTITY = 'AppSetting';
 const PAGE_SIZE = 1000;
@@ -67,9 +71,13 @@ function toBase64(blob) {
 
 export const dataLayer = {
   async loadAll() {
-    if (window.littlemissDesktop) return window.littlemissDesktop.loadAll();
+    if (window.littlemissDesktop) {
+      const tables = await window.littlemissDesktop.loadAll();
+      return { ...tables, products: (tables.products || []).map(normalizeProductAvailability) };
+    }
     const entries = await Promise.all(TABLES.map(async (table) => [table, await listAll(ENTITIES[table])]));
-    return Object.fromEntries(entries);
+    const tables = Object.fromEntries(entries);
+    return { ...tables, products: (tables.products || []).map(normalizeProductAvailability) };
   },
 
   loadSettings() {
@@ -148,6 +156,7 @@ export const dataLayer = {
       ...settings.map((setting) => setting.value),
       ...(tables.products || []).map((product) => product.file_link),
       ...(tables.expenses || []).map((expense) => expense.receipt_file),
+      ...(tables.documents || []).map((document) => document.signed_file),
     ].filter((value) => String(value || '').startsWith('local-file:')));
     for (const fileRef of fileRefs) {
       let blob;

@@ -9,7 +9,7 @@ import ViolationAlert from '@/components/shared/ViolationAlert';
 import { useAppData } from '@/hooks/useAppData';
 import { useActions } from '@/hooks/useActions';
 import { useLang } from '@/lib/lang';
-import { collectionLabel } from '@/lib/logic/serials';
+import { collectionLabel, normalizeIdentifier, UNNUMBERED_NOTEBOOK_ID } from '@/lib/logic/serials';
 
 export default function TownAssignmentsDialog({ town, onClose, creating = false }) {
   const { t, lang } = useLang();
@@ -18,12 +18,12 @@ export default function TownAssignmentsDialog({ town, onClose, creating = false 
   const saved = (data.towns || []).find((entry) => entry.name === town);
   const [name, setName] = useState(town || '');
   const [notes, setNotes] = useState(saved?.notes || '');
-  const [assigned, setAssigned] = useState(() => new Set(saved?.assigned_serials || []));
+  const [assigned, setAssigned] = useState(() => new Set((saved?.assigned_serials || []).map(normalizeIdentifier).filter((id) => id !== null && id !== UNNUMBERED_NOTEBOOK_ID)));
   const [saving, setSaving] = useState(false);
   const [fail, setFail] = useState(null);
   const groups = useMemo(() => {
     const byCollection = new Map();
-    for (const entry of model.catalog) {
+    for (const entry of model.catalog.filter((item) => item.serial !== UNNUMBERED_NOTEBOOK_ID)) {
       const key = entry.collection?.id || '__uncategorized';
       if (!byCollection.has(key)) byCollection.set(key, { key, collection: entry.collection, entries: [] });
       byCollection.get(key).entries.push(entry);
@@ -75,7 +75,7 @@ export default function TownAssignmentsDialog({ town, onClose, creating = false 
       <Field label={t('הערות לעיר', 'Town notes')}>
         <Textarea rows={2} value={notes} onChange={(event) => setNotes(event.target.value)} />
       </Field>
-      <Field label={t('מספרים ייחודיים לעיר', 'Numbers assigned to this town')} hint={t('בחירת אוסף מוסיפה או מסירה את כל המספרים בו. ניתן לשנות כל מספר בנפרד לאחר מכן.', 'Selecting a collection adds or removes its entire range. Individual numbers can then be toggled. Numbers may be shared by towns.')}>
+      <Field label={t('פריטים ייחודיים לעיר', 'Items assigned to this town')} hint={t('בחירת אוסף מוסיפה או מסירה את כל הפריטים שבו. ניתן לשנות כל מזהה בנפרד לאחר מכן.', 'Selecting a collection adds or removes all of its items. Individual identifiers can then be toggled. Items may be shared by towns.')}>
         <div className="space-y-4">
           {groups.map((group) => {
             const serials = group.entries.map((entry) => entry.serial);

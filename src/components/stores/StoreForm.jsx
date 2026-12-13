@@ -17,6 +17,7 @@ export default function StoreForm({ store, onClose }) {
   const [v, setV] = useState({
     name: store?.name || '', town: store?.town || '', address: store?.address || '',
     contact_person: store?.contact_person || '', phone: store?.phone || '',
+    email: store?.email || '', business_id: store?.business_id || '',
     payment_model: store?.payment_model || 'consignment', is_active: store?.is_active !== false,
   });
   const [saving, setSaving] = useState(false);
@@ -46,6 +47,8 @@ export default function StoreForm({ store, onClose }) {
         <Field label={t('כתובת', 'Address')}><Input value={v.address} onChange={set('address')} /></Field>
         <Field label={t('איש קשר', 'Contact')}><Input value={v.contact_person} onChange={set('contact_person')} /></Field>
         <Field label={t('טלפון', 'Phone')}><Input dir="ltr" value={v.phone} onChange={set('phone')} /></Field>
+        <Field label={t('דוא״ל', 'Email')}><Input type="email" dir="ltr" autoComplete="email" value={v.email} onChange={set('email')} /></Field>
+        <Field label={t('מספר ח.פ.', 'Business ID (ח.פ.)')}><Input dir="ltr" inputMode="text" value={v.business_id} onChange={set('business_id')} /></Field>
         <Field label={t('מודל תשלום', 'Payment model')}>
           <Select value={v.payment_model} onValueChange={(x) => setV({ ...v, payment_model: x })}>
             <SelectTrigger><SelectValue /></SelectTrigger>

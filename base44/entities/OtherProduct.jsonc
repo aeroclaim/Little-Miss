@@ -1,0 +1,17 @@
+{
+  "name": "OtherProduct",
+  "type": "object",
+  "properties": {
+    "name": { "type": "string" },
+    "description": { "type": "string" },
+    "sku": { "type": "string" },
+    "selling_price": { "type": "number", "description": "General default selling price per unit in ILS" },
+    "is_active": { "type": "boolean", "default": true },
+    "is_unassigned_notebook": {
+      "type": "boolean",
+      "default": false,
+      "description": "Legacy OtherProduct migrated into the shared unnumbered-notebook inventory"
+    }
+  },
+  "required": ["name", "selling_price"]
+}

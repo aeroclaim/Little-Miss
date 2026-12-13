@@ -4,15 +4,31 @@ import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, Table
 import { cn } from '@/lib/utils';
 
 const ALIGN = { start: 'text-start', center: 'text-center', end: 'text-end' };
+const DATE_COLUMNS = new Set(['date', 'order_date', 'delivery_date', 'sale_date', 'return_date', 'payment_date', 'preorder_date', 'created_date']);
+const NAME_COLUMNS = new Set(['name', 'store', 'town', 'product', 'supplier', 'provider', 'category', 'collection']);
+const IDENTIFIER_COLUMNS = new Set(['serial', 'serial_number', 'number', 'package_number', 'rank']);
 
 function compare(a, b) {
   if (typeof a === 'string' || typeof b === 'string') return String(a ?? '').localeCompare(String(b ?? ''), 'he');
   return (a ?? 0) - (b ?? 0);
 }
 
+function defaultSort(columns) {
+  const sortable = columns.filter((column) => column.sort);
+  const find = (keys) => sortable.find((column) => keys.has(column.key));
+  const dateColumn = find(DATE_COLUMNS);
+  if (dateColumn) return { key: dateColumn.key, dir: 'desc' };
+  const nameColumn = find(NAME_COLUMNS);
+  if (nameColumn) return { key: nameColumn.key, dir: 'asc' };
+  const identifierColumn = find(IDENTIFIER_COLUMNS);
+  if (identifierColumn) return { key: identifierColumn.key, dir: 'asc' };
+  const firstSortColumn = sortable[0];
+  return firstSortColumn ? { key: firstSortColumn.key, dir: firstSortColumn.firstSort || 'asc' } : null;
+}
+
 // columns: [{ key, header, cell?(row), sort?(row)->value, align?, firstSort?, className? }]
 export default function DataTable({ columns, rows, onRowClick, initialSort, empty, totals, className }) {
-  const [sort, setSort] = useState(initialSort || null);
+  const [sort, setSort] = useState(() => initialSort || defaultSort(columns));
 
   const sorted = useMemo(() => {
     const col = sort && columns.find((c) => c.key === sort.key);

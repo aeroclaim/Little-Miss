@@ -25,7 +25,7 @@
         "type": "object",
         "properties": {
           "serial_number": {
-            "type": "integer"
+            "type": ["integer", "string"]
           },
           "quantity": {
             "type": "integer"

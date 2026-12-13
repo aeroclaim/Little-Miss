@@ -1,5 +1,6 @@
 import React from 'react';
 import { useAppData } from '@/hooks/useAppData';
+import { useLang } from '@/lib/lang';
 import { NEUTRAL_TONE } from '@/lib/logic/serials';
 import { cn } from '@/lib/utils';
 
@@ -11,15 +12,16 @@ const SIZES = {
 
 // The serial number as a small coloured pill. The colour comes from its collection.
 export default function SerialBadge({ serial, size = 'md', className, tone: customTone }) {
-  const app = useAppData();
-  const tone = customTone || app?.model?.toneBySerial?.[serial] || NEUTRAL_TONE;
+  const { model } = useAppData();
+  const { t } = useLang();
+  const tone = customTone || model?.toneBySerial?.[serial] || NEUTRAL_TONE;
   return (
     <span
       dir="ltr"
       className={cn('inline-flex shrink-0 items-center justify-center rounded-full font-display font-bold leading-none tabular-nums', SIZES[size], className)}
       style={{ background: tone.bg, color: tone.fg }}
     >
-      {serial}
+      {String(serial).toUpperCase() === 'UNNUMBERED_NOTEBOOKS' ? t('ללא מספר', 'Unnumbered') : serial}
     </span>
   );
 }

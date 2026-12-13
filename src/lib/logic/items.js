@@ -1,8 +1,13 @@
 // Helpers for the [{ serial_number, quantity }] lists stored on deliveries, returns, print orders, etc.
+import { compareIdentifiers, normalizeIdentifier } from './serials.js';
 
 export function itemsToMap(items, field = 'quantity') {
   const out = {};
-  for (const it of items || []) out[it.serial_number] = (out[it.serial_number] || 0) + (Number(it[field]) || 0);
+  for (const it of items || []) {
+    const serial = normalizeIdentifier(it.serial_number);
+    if (serial === null) continue;
+    out[serial] = (out[serial] || 0) + (Number(it[field]) || 0);
+  }
   return out;
 }
 
@@ -12,9 +17,10 @@ export const mapCount = (map) => Object.values(map || {}).filter((v) => Number(v
 
 export function mapToItems(map) {
   return Object.entries(map || {})
-    .map(([serial, q]) => ({ serial_number: Number(serial), quantity: Math.floor(Number(q)) || 0 }))
+    .map(([serial, q]) => ({ serial_number: normalizeIdentifier(serial), quantity: Math.floor(Number(q)) || 0 }))
+    .filter((item) => item.serial_number !== null)
     .filter((it) => it.quantity > 0)
-    .sort((a, b) => a.serial_number - b.serial_number);
+    .sort((a, b) => compareIdentifiers(a.serial_number, b.serial_number));
 }
 
 export function combineItemLists(...lists) {
@@ -34,5 +40,6 @@ export function overLimit(map, limits) {
   if (!limits) return [];
   return Object.entries(map || {})
     .filter(([serial, q]) => Number(q) > 0 && Number(q) > (limits[serial] ?? 0))
-    .map(([serial]) => Number(serial));
+    .map(([serial]) => normalizeIdentifier(serial))
+    .filter((serial) => serial !== null);
 }

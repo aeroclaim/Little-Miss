@@ -4,6 +4,8 @@ import { useLang } from '@/lib/lang';
 import { buildLedger } from '@/lib/logic/finance';
 import DataTable from '@/components/shared/DataTable';
 import ModelBadge from '@/components/shared/ModelBadge';
+import TransactionItems from '@/components/shared/TransactionItems';
+import { productItemsTotal } from '@/lib/logic/otherProducts';
 
 const KIND = {
   delivery: ['אספקה', 'Delivery'],
@@ -29,7 +31,11 @@ export default function StoreLedger({ storeId }) {
         </span>
       ),
     },
-    { key: 'units', header: t('יחידות', 'Units'), cell: (r) => (r.units ? num(r.units) : '—') },
+    { key: 'units', header: t('כל היחידות', 'Total units'), cell: (r) => {
+      const units = r.units + productItemsTotal(r.record?.other_product_items);
+      return units ? num(units) : '—';
+    } },
+    { key: 'items', header: t('פריטים', 'Items'), cell: (r) => <TransactionItems record={r.record} products={data.otherProducts} /> },
     { key: 'charge', header: t('חיוב', 'Charge'), cell: (r) => (r.charge ? money(r.charge) : '—') },
     { key: 'credit', header: t('זיכוי / תשלום', 'Credit / payment'), cell: (r) => (r.credit ? money(r.credit) : '—') },
     { key: 'balance', header: t('יתרה', 'Balance'), cell: (r) => <b className="tabular-nums">{money(r.balance)}</b> },

@@ -9,6 +9,10 @@
       "type": "string",
       "format": "date"
     },
+    "source_delivery_id": {
+      "type": "string",
+      "description": "Delivery whose remaining contents were reported sold"
+    },
     "items": {
       "type": "array",
       "description": "Serial numbers and quantities the store reported as sold",
@@ -16,10 +20,16 @@
         "type": "object",
         "properties": {
           "serial_number": {
-            "type": "integer"
+            "type": ["integer", "string"]
           },
           "quantity": {
             "type": "integer"
+          },
+          "unit_price": {
+            "type": "number"
+          },
+          "line_value": {
+            "type": "number"
           }
         },
         "required": [
@@ -28,12 +38,28 @@
         ]
       }
     },
+    "other_product_items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "product_id": { "type": "string" },
+          "quantity": { "type": "integer" },
+          "unit_price": { "type": "number" },
+          "line_value": { "type": "number" }
+        },
+        "required": ["product_id", "quantity"]
+      }
+    },
+    "other_product_units": { "type": "integer" },
+    "notebook_value": { "type": "number" },
+    "other_product_value": { "type": "number" },
     "total_units": {
       "type": "integer"
     },
     "unit_price": {
       "type": "number",
-      "description": "Price per notepad owed by the store, in ILS"
+      "description": "Average notebook price per unit in ILS"
     },
     "total_value": {
       "type": "number",

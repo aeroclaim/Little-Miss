@@ -6,15 +6,15 @@ import Field from '@/components/shared/Field';
 import SerialBadge from '@/components/shared/SerialBadge';
 import ViolationAlert from '@/components/shared/ViolationAlert';
 import { useLang } from '@/lib/lang';
+import { compareIdentifiers } from '@/lib/logic/serials';
 
 export default function CatalogBulkEditDialog({ entries, towns, onClose, onApply, saving }) {
   const { t } = useLang();
-  const [saleStatus, setSaleStatus] = useState('unchanged');
   const [distributionStatus, setDistributionStatus] = useState('unchanged');
   const [townAction, setTownAction] = useState('none');
   const [selectedTowns, setSelectedTowns] = useState(new Set());
   const [fail, setFail] = useState(null);
-  const serials = useMemo(() => entries.map((entry) => entry.serial).sort((a, b) => a - b), [entries]);
+  const serials = useMemo(() => entries.map((entry) => entry.serial).sort(compareIdentifiers), [entries]);
 
   const toggleTown = (name) => {
     setSelectedTowns((current) => {
@@ -25,13 +25,12 @@ export default function CatalogBulkEditDialog({ entries, towns, onClose, onApply
     });
   };
 
-  const canApply = saleStatus !== 'unchanged' || distributionStatus !== 'unchanged' ||
+  const canApply = distributionStatus !== 'unchanged' ||
     (townAction !== 'none' && selectedTowns.size > 0);
 
   const submit = async () => {
     setFail(null);
     const changes = {
-      ...(saleStatus !== 'unchanged' ? { not_for_sale: saleStatus === 'not_for_sale' } : {}),
       ...(distributionStatus !== 'unchanged' ? { distribution_paused: distributionStatus === 'paused' } : {}),
       ...(townAction !== 'none' ? { townAction, townNames: [...selectedTowns] } : {}),
     };
@@ -56,28 +55,19 @@ export default function CatalogBulkEditDialog({ entries, towns, onClose, onApply
         <p className="mb-2 text-sm font-medium">{t('הפריטים שנבחרו', 'Selected items')}</p>
         <div className="flex flex-wrap gap-1.5">{serials.map((serial) => <SerialBadge key={serial} serial={serial} size="sm" />)}</div>
       </div>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Field label={t('חסימה לאספקה חדשה', 'Block from new deliveries')}>
-          <Select value={saleStatus} onValueChange={setSaleStatus}>
-            <SelectTrigger><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="unchanged">{t('ללא שינוי', 'No change')}</SelectItem>
-              <SelectItem value="not_for_sale">{t('חסימה', 'Blocked')}</SelectItem>
-              <SelectItem value="for_sale">{t('פתוח לאספקה', 'Available for delivery')}</SelectItem>
-            </SelectContent>
-          </Select>
-        </Field>
-        <Field label={t('הפצה אוטומטית', 'Automatic distribution')}>
+      <Field
+        label={t('הפצה', 'Distribution')}
+        hint={t('פריטים מושהים לא ייכללו אוטומטית בחבילות. אפשר עדיין לספק אותם ידנית לאחר אישור אזהרה.', 'Paused items are excluded from automatic packages. Manual delivery is still allowed after confirming a warning.')}
+      >
           <Select value={distributionStatus} onValueChange={setDistributionStatus}>
             <SelectTrigger><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value="unchanged">{t('ללא שינוי', 'No change')}</SelectItem>
-              <SelectItem value="paused">{t('השהיית הפצה אוטומטית', 'Pause automatic distribution')}</SelectItem>
-              <SelectItem value="active">{t('חידוש הפצה אוטומטית', 'Resume automatic distribution')}</SelectItem>
+              <SelectItem value="paused">{t('לא להפצה כרגע', 'Not currently distributed')}</SelectItem>
+              <SelectItem value="active">{t('זמין להפצה', 'Available for distribution')}</SelectItem>
             </SelectContent>
           </Select>
-        </Field>
-      </div>
+      </Field>
       <Field label={t('שיוך מספרים לערים', 'Assign numbers to towns')}>
         <Select value={townAction} onValueChange={setTownAction}>
           <SelectTrigger><SelectValue /></SelectTrigger>
@@ -89,7 +79,7 @@ export default function CatalogBulkEditDialog({ entries, towns, onClose, onApply
         </Select>
         {townAction !== 'none' && (
           <div className="mt-3 grid max-h-40 gap-2 overflow-y-auto rounded-lg border p-3 sm:grid-cols-2">
-            {towns.map((town) => (
+            {[...towns].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'he')).map((town) => (
               <label key={town.id || town.name} className="flex cursor-pointer items-center gap-2 text-sm">
                 <Checkbox checked={selectedTowns.has(town.name)} onCheckedChange={() => toggleTown(town.name)} />
                 <span>{town.name}</span>
@@ -100,7 +90,7 @@ export default function CatalogBulkEditDialog({ entries, towns, onClose, onApply
         )}
       </Field>
       <p className="text-xs text-muted-foreground">
-        {t('חסימה מונעת רק יצירה של חבילות ואספקות חדשות. דיווחי מכירות והחזרות על מלאי שכבר נמצא בחנויות יישארו ללא שינוי. פריטים השמורים בחבילות מוכנות לא ניתנים לחסימה עד לביטול החבילות.', 'Blocking only prevents new packages and deliveries. Sales and returns already recorded for store stock are unaffected. Items reserved in ready packages cannot be blocked until those packages are cancelled.')}
+        {t('השהיית הפצה משפיעה על בחירה אוטומטית בלבד. אספקה ידנית תבקש אישור, ומכירות והחזרות על מלאי קיים יישארו ללא שינוי.', 'Pausing affects automatic package selection only. Manual deliveries ask for confirmation, and sales or returns for existing stock remain unchanged.')}
       </p>
     </FormDialog>
   );

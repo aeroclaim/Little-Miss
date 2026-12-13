@@ -10,7 +10,7 @@
       "items": {
         "type": "object",
         "properties": {
-          "serial_number": { "type": "integer" },
+          "serial_number": { "type": ["integer", "string"] },
           "quantity": { "type": "integer" }
         },
         "required": ["serial_number", "quantity"]
@@ -23,6 +23,7 @@
       "default": "draft"
     },
     "store_id": { "type": "string" },
+    "designated_store_id": { "type": "string" },
     "delivery_id": { "type": "string" }
   },
   "required": ["batch_id", "package_number", "town", "items", "status"]

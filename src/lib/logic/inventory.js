@@ -1,22 +1,83 @@
 // Stock and distribution maths. Pure functions over plain arrays of records.
-import { num } from './format';
+import { num } from './format.js';
+import { itemsToMap, mapToItems } from './items.js';
+import { normalizeIdentifier, UNNUMBERED_NOTEBOOK_ID } from './serials.js';
+import {
+  computeOtherProductStock,
+  computeOtherProductStoreStats,
+  otherProductReadyQuantity,
+  mapToProductItems,
+  productItemsToMap,
+} from './otherProducts.js';
 
 export const ZERO_STOCK = Object.freeze({
   printed: 0, delivered: 0, returned: 0, faulty: 0, sold: 0, preordered: 0,
   returnedOk: 0, reserved: 0, physicalAvailable: 0, available: 0, inMarket: 0, inStores: 0,
 });
 
+export const EXTRA_READY_STOCK_SETTING = 'extra_ready_stock_by_notebook';
+
+export function getExtraReadyStock(settings = []) {
+  const setting = settings.find((entry) => entry.key === EXTRA_READY_STOCK_SETTING);
+  if (!setting?.value) return {};
+  const parsed = JSON.parse(setting.value);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Stored extra-ready notebook stock is invalid.');
+  }
+  return Object.fromEntries(Object.entries(parsed).map(([serialText, quantity]) => {
+    const serial = normalizeIdentifier(serialText);
+    if (serial === null || !Number.isInteger(Number(quantity)) || Number(quantity) < 0) {
+      throw new Error(`Stored extra-ready stock for item ${serialText} is invalid.`);
+    }
+    return [serial, Number(quantity)];
+  }).filter(([, quantity]) => quantity > 0));
+}
+
+export function printOrderReadyQuantity(item) {
+  const quantity = Math.max(0, num(item.quantity));
+  const regular = item.ready_quantity == null ? quantity : Math.min(quantity, Math.max(0, Math.floor(num(item.ready_quantity))));
+  return regular + Math.max(0, Math.floor(num(item.extra_ready_quantity)));
+}
+
+export function addPrintOrderReadyQuantity(item, readyQuantity, additionalQuantity) {
+  const quantity = Math.max(0, num(item.quantity));
+  const alreadyReady = Math.min(quantity, Math.max(0, Math.floor(num(readyQuantity))));
+  const additional = Math.max(0, Math.floor(num(additionalQuantity)));
+  return Math.min(quantity, alreadyReady + additional);
+}
+
 // Per serial number:
 //   available = printed - delivered + returned (non faulty)   -> sellable stock in the warehouse
 //   inMarket  = delivered - returned                          -> copies out in stores' towns (used for rarity)
 //   inStores  = delivered - returned - reported sold          -> copies physically still on store shelves
-export function computeStock({ printOrders = [], deliveries = [], returns = [], sales = [], preorders = [], packages = [] }) {
+export function computeStock({
+  printOrders = [],
+  otherProducts = [],
+  otherProductOrders = [],
+  deliveries = [],
+  returns = [],
+  sales = [],
+  preorders = [],
+  packages = [],
+  settings = [],
+}) {
   const rows = {};
   const row = (serial) => {
     if (!rows[serial]) rows[serial] = { printed: 0, delivered: 0, returned: 0, faulty: 0, sold: 0, preordered: 0, reserved: 0 };
     return rows[serial];
   };
-  for (const o of printOrders) for (const it of o.items || []) row(it.serial_number).printed += num(it.quantity);
+  for (const o of printOrders) for (const it of o.items || []) row(it.serial_number).printed += printOrderReadyQuantity(it);
+  const unnumberedProductIds = new Set(otherProducts.filter((product) => product.is_unassigned_notebook).map((product) => product.id));
+  for (const order of otherProductOrders) {
+    for (const item of order.items || []) {
+      if (unnumberedProductIds.has(item.product_id)) {
+        row(UNNUMBERED_NOTEBOOK_ID).printed += otherProductReadyQuantity(item);
+      }
+    }
+  }
+  for (const [serial, quantity] of Object.entries(getExtraReadyStock(settings))) {
+    row(serial).printed += quantity;
+  }
   for (const d of deliveries) for (const it of d.items || []) row(it.serial_number).delivered += num(it.quantity);
   for (const r of returns) {
     for (const it of r.items || []) {
@@ -35,7 +96,7 @@ export function computeStock({ printOrders = [], deliveries = [], returns = [], 
   for (const x of Object.values(rows)) {
     x.returnedOk = x.returned - x.faulty;
     x.physicalAvailable = x.printed - x.delivered + x.returnedOk;
-    x.available = x.physicalAvailable - x.reserved;
+    x.available = Math.max(0, x.physicalAvailable - x.reserved);
     x.inMarket = x.delivered - x.returned;
     x.inStores = x.delivered - x.returned - x.sold;
   }
@@ -117,3 +178,118 @@ export function shelfLimits(storeStatsRow, original = {}) {
   for (const [serial, q] of Object.entries(original)) out[serial] = (out[serial] || 0) + (Number(q) || 0);
   return out;
 }
+
+function deliveryLots(deliveries, storeId, field, toMap, fallbackPrices = {}) {
+  return deliveries
+    .filter((delivery) => delivery.store_id === storeId && delivery.id)
+    .slice()
+    .sort((a, b) =>
+      String(a.delivery_date || '').localeCompare(String(b.delivery_date || '')) ||
+      String(a.id).localeCompare(String(b.id))
+    )
+    .map((delivery) => {
+      const items = delivery[field] || [];
+      const quantities = toMap(items);
+      const prices = Object.fromEntries(items.map((item) => {
+        const key = field === 'items' ? String(item.serial_number) : String(item.product_id);
+        const legacyPrice = field === 'items'
+          ? delivery.unit_price
+          : num(delivery.other_product_value) && num(delivery.other_product_units)
+            ? num(delivery.other_product_value) / num(delivery.other_product_units)
+            : fallbackPrices[key];
+        return [key, num(item.unit_price ?? legacyPrice)];
+      }));
+      return {
+        id: delivery.id,
+        quantities: Object.fromEntries(
+          Object.entries(quantities)
+            .map(([key, quantity]) => [key, Math.max(0, Math.floor(num(quantity)))])
+            .filter(([, quantity]) => quantity > 0)
+        ),
+        prices,
+      };
+    });
+}
+
+function consumeQuantity(lots, key, quantity, preferredId) {
+  let remaining = quantity;
+  const consumeFromLot = (lot) => {
+    const available = Math.max(0, num(lot.quantities[key]));
+    const consumed = Math.min(available, remaining);
+    lot.quantities[key] = available - consumed;
+    remaining -= consumed;
+  };
+
+  if (preferredId) {
+    const preferred = lots.find((lot) => String(lot.id) === String(preferredId));
+    if (preferred) consumeFromLot(preferred);
+  }
+  for (const lot of lots) {
+    if (remaining <= 0) break;
+    consumeFromLot(lot);
+  }
+}
+
+function addQuantities(target, source) {
+  for (const [key, quantity] of Object.entries(source)) {
+    target[key] = (target[key] || 0) + Math.max(0, Math.floor(num(quantity)));
+  }
+}
+
+function consumeOldest(lots, quantities) {
+  for (const [key, quantity] of Object.entries(quantities)) {
+    consumeQuantity(lots, key, quantity);
+  }
+}
+
+// Estimates the remaining contents of each delivery. Unlinked historical sales and all returns
+// are attributed oldest-first; new one-click reports can point to their exact delivery.
+export function computeDeliverySaleRemainders({ deliveries = [], returns = [], sales = [], otherProducts = [], storeId }) {
+  const productDefaults = Object.fromEntries(otherProducts.map((product) => [product.id, product.selling_price]));
+  const notebookLots = deliveryLots(deliveries, storeId, 'items', itemsToMap);
+  const productLots = deliveryLots(deliveries, storeId, 'other_product_items', productItemsToMap, productDefaults);
+  const notebookRemainders = {};
+  const productRemainders = {};
+
+  for (const sale of sales) {
+    if (sale.store_id !== storeId) continue;
+    const notebooks = itemsToMap(sale.items);
+    const products = productItemsToMap(sale.other_product_items);
+    const hasSource = notebookLots.some((lot) => String(lot.id) === String(sale.source_delivery_id)) ||
+      productLots.some((lot) => String(lot.id) === String(sale.source_delivery_id));
+    if (hasSource) {
+      for (const [serial, quantity] of Object.entries(notebooks)) {
+        consumeQuantity(notebookLots, serial, Math.max(0, Math.floor(num(quantity))), sale.source_delivery_id);
+      }
+      for (const [productId, quantity] of Object.entries(products)) {
+        consumeQuantity(productLots, productId, Math.max(0, Math.floor(num(quantity))), sale.source_delivery_id);
+      }
+    } else {
+      addQuantities(notebookRemainders, notebooks);
+      addQuantities(productRemainders, products);
+    }
+  }
+
+  for (const ret of returns) {
+    if (ret.store_id !== storeId) continue;
+    addQuantities(notebookRemainders, itemsToMap(ret.items));
+    addQuantities(productRemainders, productItemsToMap(ret.other_product_items));
+  }
+
+  consumeOldest(notebookLots, notebookRemainders);
+  consumeOldest(productLots, productRemainders);
+
+  const withPrices = (lot, field, toItems) => toItems(lot.quantities).map((item) => {
+    const key = field === 'items' ? String(item.serial_number) : String(item.product_id);
+    return { ...item, unit_price: num(lot.prices[key]) };
+  });
+  return Object.fromEntries(notebookLots.map((lot, index) => [
+    lot.id,
+    {
+      items: withPrices(lot, 'items', mapToItems),
+      other_product_items: productLots[index] ? withPrices(productLots[index], 'other_product_items', mapToProductItems) : [],
+    },
+  ]));
+}
+
+export { computeOtherProductStock, computeOtherProductStoreStats };

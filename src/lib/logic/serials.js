@@ -1,5 +1,9 @@
-// Serial numbers are the core identity of every notepad.
-// A collection is simply a consecutive range of serial numbers (e.g. food = 1-14).
+// Numeric notebook serials and alphabetic item identifiers share the catalog workflows.
+export const UNNUMBERED_NOTEBOOK_ID = 'UNNUMBERED_NOTEBOOKS';
+
+export function isUnnumberedNotebook(value) {
+  return String(value ?? '').trim().toUpperCase() === UNNUMBERED_NOTEBOOK_ID;
+}
 
 export const TONES = [
   { key: 'rose', he: 'ורוד', en: 'Rose', bg: '#FBD5E0', fg: '#8E1F4A' },
@@ -48,12 +52,74 @@ export function rangeSerials(from, to) {
   return Array.from({ length: b - a + 1 }, (_, i) => a + i);
 }
 
+export function normalizeIdentifier(value) {
+  if (typeof value === 'number') return Number.isInteger(value) && value > 0 ? value : null;
+  const text = String(value ?? '').trim();
+  if (isUnnumberedNotebook(text)) return UNNUMBERED_NOTEBOOK_ID;
+  if (/^[1-9]\d*$/.test(text)) return Number(text);
+  if (/^[a-z]$/i.test(text)) return text.toUpperCase();
+  return null;
+}
+
+/** @param {string|number} left @param {string|number} right */
+export function compareIdentifiers(left, right) {
+  const a = normalizeIdentifier(left);
+  const b = normalizeIdentifier(right);
+  if (a === UNNUMBERED_NOTEBOOK_ID) return b === UNNUMBERED_NOTEBOOK_ID ? 0 : 1;
+  if (b === UNNUMBERED_NOTEBOOK_ID) return -1;
+  if (typeof a === 'number' && typeof b === 'number') return a - b;
+  if (typeof a === 'number') return -1;
+  if (typeof b === 'number') return 1;
+  return String(a || '').localeCompare(String(b || ''), 'en');
+}
+
+export function isLetterCollection(collection) {
+  return collection?.identifier_type === 'letters';
+}
+
+export function collectionRange(collection) {
+  if (isLetterCollection(collection)) {
+    return [String(collection.identifier_from || '').toUpperCase(), String(collection.identifier_to || '').toUpperCase()];
+  }
+  return [Number(collection?.serial_from), Number(collection?.serial_to)];
+}
+
+export function collectionRangeLabel(collection) {
+  const [from, to] = collectionRange(collection);
+  return `${from}–${to}`;
+}
+
+/** @returns {(number|string)[]} */
+export function rangeIdentifiers(collection) {
+  if (!isLetterCollection(collection)) return rangeSerials(collection?.serial_from, collection?.serial_to);
+  const from = String(collection.identifier_from || '').toUpperCase();
+  const to = String(collection.identifier_to || '').toUpperCase();
+  if (!/^[A-Z]$/.test(from) || !/^[A-Z]$/.test(to) || from > to) return [];
+  return Array.from({ length: to.charCodeAt(0) - from.charCodeAt(0) + 1 }, (_, index) =>
+    String.fromCharCode(from.charCodeAt(0) + index)
+  );
+}
+
 export function sortCollections(collections = []) {
-  return [...collections].sort((x, y) => x.serial_from - y.serial_from);
+  return [...collections].sort((x, y) => {
+    const typeOrder = Number(isLetterCollection(x)) - Number(isLetterCollection(y));
+    if (typeOrder) return typeOrder;
+    return compareIdentifiers(collectionRange(x)[0], collectionRange(y)[0]);
+  });
 }
 
 export function collectionOf(serial, collections) {
-  return collections.find((c) => serial >= c.serial_from && serial <= c.serial_to) || null;
+  const identifier = normalizeIdentifier(serial);
+  if (identifier === null) return null;
+  return collections.find((collection) => {
+    if (isLetterCollection(collection) !== (typeof identifier === 'string')) return false;
+    if (typeof identifier === 'string') {
+      const from = String(collection.identifier_from || '').toUpperCase();
+      const to = String(collection.identifier_to || '').toUpperCase();
+      return identifier >= from && identifier <= to;
+    }
+    return identifier >= Number(collection.serial_from) && identifier <= Number(collection.serial_to);
+  }) || null;
 }
 
 export function toneOf(collection, sortedCollections) {
@@ -68,28 +134,55 @@ export function toneOf(collection, sortedCollections) {
 
 // Returns null when the range is fine, otherwise { code: 'invalid' | 'overlap', with? }
 export function validateCollectionRange({ serial_from, serial_to }, collections, ignoreId) {
-  const a = Number(serial_from);
-  const b = Number(serial_to);
-  if (!Number.isInteger(a) || !Number.isInteger(b) || a < 1 || b < a) return { code: 'invalid' };
-  const clash = collections.find((c) => c.id !== ignoreId && a <= c.serial_to && b >= c.serial_from);
+  return validateCollectionDefinition({ identifier_type: 'numbers', serial_from, serial_to }, collections, ignoreId);
+}
+
+export function validateCollectionDefinition(collection, collections, ignoreId) {
+  const letters = isLetterCollection(collection);
+  if (letters) {
+    const from = String(collection.identifier_from || '').trim().toUpperCase();
+    const to = String(collection.identifier_to || '').trim().toUpperCase();
+    if (!/^[A-Z]$/.test(from) || !/^[A-Z]$/.test(to) || from > to) return { code: 'invalid' };
+    const clash = collections.find((other) => {
+      if (other.id === ignoreId || !isLetterCollection(other)) return false;
+      const otherFrom = String(other.identifier_from || '').toUpperCase();
+      const otherTo = String(other.identifier_to || '').toUpperCase();
+      return from <= otherTo && to >= otherFrom;
+    });
+    return clash ? { code: 'overlap', with: clash } : null;
+  }
+  const from = Number(collection.serial_from);
+  const to = Number(collection.serial_to);
+  if (!Number.isInteger(from) || !Number.isInteger(to) || from < 1 || to < from) return { code: 'invalid' };
+  const clash = collections.find((other) => {
+    if (other.id === ignoreId || isLetterCollection(other)) return false;
+    return from <= Number(other.serial_to) && to >= Number(other.serial_from);
+  });
   return clash ? { code: 'overlap', with: clash } : null;
+}
+
+/** @returns {(number|string)[]} */
+export function collectionIdentifiers(collection) {
+  return rangeIdentifiers(collection);
 }
 
 // Every serial that exists in the catalog: all collection ranges + any product record.
 export function buildCatalog(collections = [], products = []) {
   const sorted = sortCollections(collections);
-  const productBySerial = new Map(products.map((p) => [p.serial_number, p]));
-  const serials = new Set(products.map((p) => p.serial_number));
-  for (const c of sorted) for (const s of rangeSerials(c.serial_from, c.serial_to)) serials.add(s);
+  const productBySerial = new Map(products.map((product) => [normalizeIdentifier(product.serial_number), product]));
+  const serials = new Set(products.map((product) => normalizeIdentifier(product.serial_number)).filter((serial) => serial !== null));
+  for (const collection of sorted) for (const identifier of rangeIdentifiers(collection)) serials.add(identifier);
   return [...serials]
-    .sort((a, b) => a - b)
+    .sort(compareIdentifiers)
     .map((serial) => ({ serial, product: productBySerial.get(serial) || null, collection: collectionOf(serial, sorted) }));
 }
 
 export function missingProductSerials(collections = [], products = []) {
-  const have = new Set(products.map((p) => p.serial_number));
+  const have = new Set(products.map((product) => normalizeIdentifier(product.serial_number)));
   const out = [];
-  for (const c of collections) for (const s of rangeSerials(c.serial_from, c.serial_to)) if (!have.has(s)) out.push(s);
+  for (const collection of collections) {
+    for (const identifier of rangeIdentifiers(collection)) if (!have.has(identifier)) out.push(identifier);
+  }
   return out;
 }
 

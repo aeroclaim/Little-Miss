@@ -11,7 +11,10 @@ export default function StoreCombobox({ stores, value, onChange, disabled, place
   const { t } = useLang();
   const [open, setOpen] = useState(false);
   const selected = stores.find((s) => s.id === value);
-  const options = stores.filter((s) => s.is_active !== false || s.id === value);
+  const options = stores
+    .filter((s) => s.is_active !== false || s.id === value)
+    .slice()
+    .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'he'));
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -26,7 +29,11 @@ export default function StoreCombobox({ stores, value, onChange, disabled, place
       <PopoverContent align="start" className="w-[var(--radix-popover-trigger-width)] min-w-64 p-0">
         <Command>
           <CommandInput placeholder={t('חיפוש חנות או עיר...', 'Search store or town...')} />
-          <CommandList>
+          <CommandList
+            tabIndex={0}
+            className="max-h-[min(60vh,420px)] overscroll-contain [touch-action:pan-y]"
+            onWheel={(event) => event.stopPropagation()}
+          >
             <CommandEmpty>{t('לא נמצאו חנויות', 'No stores found')}</CommandEmpty>
             <CommandGroup>
               {options.map((s) => (

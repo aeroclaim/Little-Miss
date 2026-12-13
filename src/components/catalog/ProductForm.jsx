@@ -10,6 +10,7 @@ import SerialBadge from '@/components/shared/SerialBadge';
 import { dataLayer } from '@/data/dataLayer';
 import { useActions } from '@/hooks/useActions';
 import { useLang } from '@/lib/lang';
+import { isDistributionPaused } from '@/lib/logic/productAvailability';
 
 export default function ProductForm({ entry, onClose }) {
   const { t } = useLang();
@@ -20,8 +21,7 @@ export default function ProductForm({ entry, onClose }) {
     name: p.name || '',
     name_en: p.name_en || '',
     file_link: p.file_link || '',
-    distribution_paused: p.distribution_paused === true,
-    not_for_sale: p.not_for_sale === true,
+    distribution_paused: isDistributionPaused(p),
   });
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -54,8 +54,9 @@ export default function ProductForm({ entry, onClose }) {
 
   return (
     <FormDialog
-      title={<span className="flex items-center gap-3">{t('מספר', 'Number')} <SerialBadge serial={entry.serial} /></span>}
-      onClose={onClose} onSubmit={submit} saving={saving || uploading} error={fail && <ViolationAlert result={fail} />}
+      title={<span className="flex items-center gap-3">{t('מזהה פריט', 'Item ID')} <SerialBadge serial={entry.serial} /></span>}
+      onClose={onClose} onSubmit={submit} saving={saving || uploading}
+      error={fail && <ViolationAlert result={fail} />}
     >
       <Field label={t('שם (עברית)', 'Name (Hebrew)')}><Input value={v.name} onChange={set('name')} /></Field>
       <Field label={t('שם באנגלית', 'English name')}><Input dir="ltr" value={v.name_en} onChange={set('name_en')} /></Field>
@@ -74,13 +75,6 @@ export default function ProductForm({ entry, onClose }) {
         <span>
           <span className="block font-medium">{t('לא להפצה כרגע', 'Not currently distributed')}</span>
           <span className="block text-xs text-muted-foreground">{t('לא ייבחר אוטומטית לחבילות; אספקה ידנית תציג אזהרה.', 'Excluded from automatic packages; manual deliveries show an override warning.')}</span>
-        </span>
-      </label>
-      <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-destructive/30 p-3 text-sm">
-        <Checkbox checked={v.not_for_sale} onCheckedChange={(checked) => setV((previous) => ({ ...previous, not_for_sale: checked === true }))} />
-        <span>
-          <span className="block font-medium">{t('לא למכירה', 'Not for sale')}</span>
-          <span className="block text-xs text-muted-foreground">{t('הפריט לא ייכלל בחבילות או באספקות חדשות. דיווחים על מלאי שכבר בחנות יישארו ללא שינוי.', 'Blocked from new packages and deliveries. Sales and returns already recorded for store stock are unaffected.')}</span>
         </span>
       </label>
     </FormDialog>

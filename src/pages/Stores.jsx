@@ -26,6 +26,18 @@ export default function Stores() {
   const columns = [
     { key: 'name', header: t('חנות', 'Store'), sort: (s) => s.name, cell: (s) => <span className="font-medium">{s.name}{s.is_active === false && <span className="ms-2 text-xs text-muted-foreground">({t('לא פעילה', 'inactive')})</span>}</span> },
     { key: 'town', header: t('עיר', 'Town'), sort: (s) => s.town, cell: (s) => s.town },
+    {
+      key: 'contact_details',
+      header: t('פרטי קשר וזיהוי', 'Contact & business ID'),
+      sort: (s) => s.email || s.business_id || '',
+      cell: (s) => (
+        <div className="space-y-1 text-sm">
+          {s.email && <a href={`mailto:${s.email}`} onClick={(event) => event.stopPropagation()} className="block text-brand hover:underline">{s.email}</a>}
+          {s.business_id && <span className="block text-muted-foreground">{t('ח.פ.', 'Business ID')}: <bdi dir="ltr">{s.business_id}</bdi></span>}
+          {!s.email && !s.business_id && <span className="text-muted-foreground">—</span>}
+        </div>
+      ),
+    },
     { key: 'model', header: t('מודל', 'Model'), cell: (s) => <ModelBadge model={s.payment_model} /> },
     { key: 'shelf', header: t('בחנות', 'On shelf'), sort: (s) => model.storeStats[s.id]?.inStore || 0, cell: (s) => num(model.storeStats[s.id]?.inStore || 0) },
     { key: 'balance', header: t('יתרת חוב', 'Balance'), sort: (s) => model.finance[s.id]?.balance || 0, cell: (s) => money(model.finance[s.id]?.balance || 0) },
