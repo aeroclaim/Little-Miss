@@ -125,7 +125,7 @@ export function analyzeDemand({ preorders = [], storeById = {}, stock = {}, open
   return { byTown: Object.values(byTown), bySerial: serialRows, totals };
 }
 
-export function computeTotals({ stock = {}, finance = {}, printOrders = [], expenses = [] }) {
+export function computeTotals({ stock = {}, finance = {}, printOrders = [], otherProductOrders = [], expenses = [] }) {
   const t = { printed: 0, delivered: 0, returned: 0, faulty: 0, sold: 0, available: 0, inStores: 0, inMarket: 0 };
   for (const r of Object.values(stock)) {
     t.printed += r.printed;
@@ -138,8 +138,9 @@ export function computeTotals({ stock = {}, finance = {}, printOrders = [], expe
     t.inMarket += r.inMarket;
   }
   t.printCost = round2(printOrders.reduce((s, o) => s + num(o.total_price), 0));
+  t.otherProductOrderCost = round2(otherProductOrders.reduce((s, o) => s + num(o.total_price), 0));
   t.miscExpense = round2(expenses.reduce((sum, expense) => sum + num(expense.amount), 0));
-  t.totalExpenses = round2(t.printCost + t.miscExpense);
+  t.totalExpenses = round2(t.printCost + t.otherProductOrderCost + t.miscExpense);
   t.charged = 0;
   t.credits = 0;
   t.paid = 0;

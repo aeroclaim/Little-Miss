@@ -8,8 +8,9 @@ import { dataLayer } from '@/data/dataLayer';
 import { useAppData } from '@/hooks/useAppData';
 import { useActions } from '@/hooks/useActions';
 import { useLang } from '@/lib/lang';
-import { collectionLabel, productLabel } from '@/lib/logic/serials';
+import { collectionLabel, collectionRangeLabel, productLabel } from '@/lib/logic/serials';
 import { safeHref } from '@/lib/logic/format';
+import { isDistributionPaused } from '@/lib/logic/productAvailability';
 import PageHeader from '@/components/shared/PageHeader';
 import Section from '@/components/shared/Section';
 import DataTable from '@/components/shared/DataTable';
@@ -215,7 +216,7 @@ export default function Catalog() {
 
   const colCols = [
     { key: 'name', header: t('אוסף', 'Collection'), cell: (c) => collectionLabel(c, lang) },
-    { key: 'range', header: t('טווח', 'Range'), cell: (c) => <span dir="ltr">{c.serial_from}–{c.serial_to}</span> },
+    { key: 'range', header: t('טווח', 'Range'), cell: (c) => <span dir="ltr">{collectionRangeLabel(c)}</span> },
     { key: 'actions', header: '', align: 'end', cell: (c) => <RowActions onEdit={() => setColForm(c)} /> },
   ];
 
@@ -317,8 +318,7 @@ export default function Catalog() {
                         </div>
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
-                        {entry.product?.not_for_sale && <span className="rounded-full bg-destructive/10 px-2 py-1 text-[10px] font-medium text-destructive">{t('חסום', 'Blocked')}</span>}
-                        {entry.product?.distribution_paused && <span className="rounded-full bg-amber-100 px-2 py-1 text-[10px] font-medium text-amber-900">{t('מושהה', 'Paused')}</span>}
+                        {isDistributionPaused(entry.product) && <span className="rounded-full bg-amber-100 px-2 py-1 text-[10px] font-medium text-amber-900">{t('מושהה', 'Paused')}</span>}
                       <Button type="button" variant="ghost" size="icon" className="h-8 w-8 shrink-0" aria-label={t('עריכת פריט', 'Edit item')} title={t('עריכה', 'Edit')} onClick={() => setProdForm(entry)}>
                         <Pencil className="h-4 w-4" />
                       </Button>

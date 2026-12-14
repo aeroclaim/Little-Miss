@@ -73,7 +73,7 @@ export default function TownDetailDialog({ town, onClose }) {
           )}
           <p className="mb-2 text-sm font-medium">{t('חנויות בעיר', 'Stores in this town')}</p>
           <div className="flex flex-wrap gap-2">
-            {stores.map((s) => (
+            {[...stores].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'he')).map((s) => (
               <Link key={s.id} to={`/stores/${s.id}`} className="rounded-full border bg-card px-3 py-1 text-sm hover:bg-accent">{s.name}</Link>
             ))}
           </div>

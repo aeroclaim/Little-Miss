@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
 import { Download, FileText, Plus, Printer, Receipt, Wallet } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
@@ -38,7 +37,6 @@ export default function Expenses() {
   const { t, money, date } = useLang();
   const { data, model } = useAppData();
   const { remove } = useActions();
-  const queryClient = useQueryClient();
   const [form, setForm] = useState(null);
   const [receiptPreview, setReceiptPreview] = useState(null);
   const [receiptError, setReceiptError] = useState('');
@@ -78,11 +76,26 @@ export default function Expenses() {
       sourceLabel: t('הזמנת הדפסה מקושרת', 'Linked print order'),
       record: order,
     })),
-  ].sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))), [data.expenses, data.printOrders, t]);
+    ...(data.otherProductOrders || []).filter((order) => Number(order.total_price) > 0).map((order) => ({
+      id: `other-product-${order.id}`,
+      source: 'other-product',
+      date: order.order_date,
+      category: 'other_products',
+      categoryLabel: t('מוצרים נוספים', 'Other products'),
+      description: order.reference ? `${order.provider || t('ספק', 'Supplier')} · ${order.reference}` : order.provider || t('הזמנת מוצרים', 'Product order'),
+      vendor: order.provider || '',
+      amount: Number(order.total_price) || 0,
+      receipt_file: '',
+      notes: order.notes || '',
+      sourceLabel: t('הזמנה מקושרת', 'Linked product order'),
+      record: order,
+    })),
+  ].sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))), [data.expenses, data.printOrders, data.otherProductOrders, t]);
 
   const totalMisc = (data.expenses || []).reduce((sum, expense) => sum + (Number(expense.amount) || 0), 0);
   const printCost = model?.totals.printCost || 0;
-  const totalExpenses = totalMisc + printCost;
+  const otherProductCost = model?.totals.otherProductOrderCost || 0;
+  const totalExpenses = totalMisc + printCost + otherProductCost;
   const categoryTotals = useMemo(() => {
     const totals = new Map();
     for (const row of rows) totals.set(row.categoryLabel, (totals.get(row.categoryLabel) || 0) + row.amount);
@@ -138,7 +151,7 @@ export default function Expenses() {
     <>
       <PageHeader
         title={t('הוצאות', 'Expenses')}
-        subtitle={t('הוצאות ידניות יחד עם עלויות הדפסה המקושרות להזמנות, ללא רישום כפול.', 'Manual expenses and linked print-order costs, without duplicating print expenses.')}
+        subtitle={t('הוצאות ידניות והזמנות הדפסה ומוצרים המקושרות, ללא רישום כפול.', 'Manual expenses and linked print and product orders, without duplicate entries.')}
         actions={
           <>
             <Button type="button" variant="outline" disabled={!rows.length} onClick={() => downloadExpensesCsv(rows, t)}><Download className="h-4 w-4" />CSV</Button>

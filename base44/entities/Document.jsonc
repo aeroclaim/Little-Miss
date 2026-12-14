@@ -1,0 +1,64 @@
+{
+  "name": "Document",
+  "type": "object",
+  "properties": {
+    "type": { "type": "string", "enum": ["delivery_note", "invoice", "receipt"] },
+    "number": { "type": "integer" },
+    "status": { "type": "string", "enum": ["issued", "cancelled"], "default": "issued" },
+    "store_id": { "type": "string" },
+    "issue_date": { "type": "string", "format": "date" },
+    "customer": { "type": "object", "description": "Customer details frozen at issue time" },
+    "snapshot": { "type": "object", "description": "Issuer details, VAT and layout settings frozen at issue time" },
+    "lines": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "description": { "type": "string" },
+          "quantity": { "type": "number" },
+          "unit_price": { "type": "number" },
+          "line_value": { "type": "number" }
+        }
+      }
+    },
+    "vat_rate": { "type": "number" },
+    "subtotal": { "type": "number" },
+    "vat_amount": { "type": "number" },
+    "total": { "type": "number" },
+    "payments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "method": { "type": "string" },
+          "details": { "type": "string" },
+          "date": { "type": "string", "format": "date" },
+          "amount": { "type": "number" }
+        }
+      }
+    },
+    "payment_ids": { "type": "array", "items": { "type": "string" } },
+    "withholding_tax": { "type": "number" },
+    "notes": { "type": "string" },
+    "related_document_id": { "type": "string" },
+    "related_number": { "type": "integer" },
+    "source_sale_ids": { "type": "array", "items": { "type": "string" } },
+    "source_delivery_ids": { "type": "array", "items": { "type": "string" } },
+    "sign_requested": { "type": "boolean" },
+    "signature_status": { "type": "string", "enum": ["none", "pending", "signed", "failed"], "default": "none" },
+    "signed_file": { "type": "string" },
+    "ypay_requested": { "type": "boolean" },
+    "ypay_doc_type": { "type": "integer" },
+    "ypay_serial": { "type": "string" },
+    "ypay_url": { "type": "string" },
+    "ypay_status": { "type": "string", "enum": ["none", "pending", "issued", "failed", "unknown"] },
+    "ypay_pdf_status": { "type": "string", "enum": ["none", "pending", "saved", "failed"] },
+    "ypay_link_status": { "type": "string", "enum": ["none", "pending", "linked", "failed", "skipped"] },
+    "email_requested": { "type": "boolean" },
+    "email_to": { "type": "string" },
+    "email_status": { "type": "string", "enum": ["none", "pending", "sent", "failed"], "default": "none" },
+    "sent_at": { "type": "string" },
+    "last_error": { "type": "string" }
+  },
+  "required": ["type", "number", "store_id", "issue_date"]
+}

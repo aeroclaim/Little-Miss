@@ -1,14 +1,62 @@
-import React, { useEffect, useId, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Check, ListChecks, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import ItemWorksheetImport from '@/components/shared/ItemWorksheetImport';
 import SerialBadge from '@/components/shared/SerialBadge';
 import { useLang } from '@/lib/lang';
 import { collectionLabel } from '@/lib/logic/serials';
 import { cn } from '@/lib/utils';
 
+const QuantityEntry = React.memo(function QuantityEntry({
+  entry,
+  quantity,
+  limit,
+  limitLabel,
+  quantityLabel,
+  over,
+  selected,
+  onToggle,
+  onQuantityChange,
+  t,
+}) {
+  return (
+    <div className={cn('flex items-center gap-2 rounded-lg border bg-card p-1.5', over && 'border-destructive', selected && 'border-ring')}>
+      <input
+        type="checkbox"
+        checked={selected}
+        onChange={() => onToggle(entry.serial)}
+        aria-label={t(`בחירת מספר ${entry.serial}`, `Select number ${entry.serial}`)}
+        className="h-4 w-4 shrink-0 accent-brand"
+      />
+      <SerialBadge serial={entry.serial} />
+      <div className="min-w-0 flex-1 space-y-1">
+        {limit !== null && (
+          <div className="flex items-center justify-between gap-1 px-1 text-[10px] leading-none">
+            <span className="truncate text-muted-foreground">{limitLabel || t('מגבלה', 'Limit')}</span>
+            <span className="rounded bg-muted px-1.5 py-0.5 font-semibold tabular-nums text-foreground">{limit}</span>
+          </div>
+        )}
+        <span className="block truncate px-1 text-[10px] leading-none text-primary">
+          {quantityLabel || t('כמות נבחרת', 'Selected quantity')}
+        </span>
+        <Input
+          type="text"
+          inputMode="numeric"
+          dir="ltr"
+          value={quantity}
+          placeholder={limit === null ? '0' : ''}
+          aria-label={t(`כמות למספר ${entry.serial}`, `Quantity for number ${entry.serial}`)}
+          onChange={(event) => onQuantityChange(entry.serial, event.target.value.replace(/\D/g, ''))}
+          className="h-8 border-primary/30 bg-primary/5 px-2 text-center font-semibold text-foreground focus-visible:border-primary"
+        />
+      </div>
+    </div>
+  );
+});
+
 // Whole-number quantity per serial number. limits (optional) = the maximum allowed per serial.
-export default function QtyGrid({ entries, value, onChange, limits, emptyText }) {
+export default function QtyGrid({ entries, value, onChange, limits, limitLabel, quantityLabel, emptyText, markSelectedAtLimitLabel }) {
   const { t, lang } = useLang();
   const bulkInputId = useId();
   const [selected, setSelected] = useState(() => new Set());
@@ -35,6 +83,19 @@ export default function QtyGrid({ entries, value, onChange, limits, emptyText })
     setSelected((current) => new Set([...current].filter((serial) => available.has(serial))));
   }, [entrySerials]);
 
+  const allSelected = selected.size === entries.length;
+  const toggleSingle = useCallback((serial) => {
+    setSelected((current) => {
+      const next = new Set(current);
+      if (next.has(serial)) next.delete(serial);
+      else next.add(serial);
+      return next;
+    });
+  }, []);
+  const changeQuantity = useCallback((serial, quantity) => {
+    onChange((current) => ({ ...current, [serial]: quantity }));
+  }, [onChange]);
+
   if (!entries.length) {
     return (
       <p className="rounded-xl border border-dashed p-4 text-center text-sm text-muted-foreground">
@@ -42,8 +103,6 @@ export default function QtyGrid({ entries, value, onChange, limits, emptyText })
       </p>
     );
   }
-
-  const allSelected = selected.size === entries.length;
   const toggleSelection = (serials) => {
     setSelected((current) => {
       const next = new Set(current);
@@ -59,6 +118,14 @@ export default function QtyGrid({ entries, value, onChange, limits, emptyText })
     if (bulkQuantity === '' || !selected.size) return;
     const next = { ...value };
     for (const serial of selected) next[serial] = bulkQuantity;
+    onChange(next);
+  };
+  const markSelectedAtLimit = () => {
+    const next = { ...value };
+    for (const serial of selected) {
+      const limit = Number(limits?.[serial]);
+      if (Number.isFinite(limit) && limit > 0) next[serial] = String(Math.floor(limit));
+    }
     onChange(next);
   };
 
@@ -105,6 +172,12 @@ export default function QtyGrid({ entries, value, onChange, limits, emptyText })
         <Button type="button" size="sm" disabled={!selected.size || bulkQuantity === ''} onClick={applyBulkQuantity}>
           {t('החלה על הבחירה', 'Apply to selected')}
         </Button>
+        <ItemWorksheetImport entries={entries.map((entry) => ({ key: entry.serial, serial: entry.serial }))} onChange={onChange} />
+        {markSelectedAtLimitLabel && (
+          <Button type="button" size="sm" variant="secondary" disabled={!selected.size} onClick={markSelectedAtLimit}>
+            {markSelectedAtLimitLabel}
+          </Button>
+        )}
         <span className="pb-2 text-xs text-muted-foreground" aria-live="polite">
           {t(`נבחרו ${selected.size} מספרים`, `${selected.size} numbers selected`)}
         </span>
@@ -113,30 +186,21 @@ export default function QtyGrid({ entries, value, onChange, limits, emptyText })
         {entries.map((e) => {
           const q = Number(value[e.serial]) || 0;
           const limit = limits ? Number(limits[e.serial]) || 0 : null;
-          const over = limit !== null && q > limit;
+          const quantity = value[e.serial] ?? '';
           return (
-            <div key={e.serial} className={cn('flex items-center gap-2 rounded-lg border bg-card p-1.5', over && 'border-destructive', selected.has(e.serial) && 'border-ring')}>
-              <input
-                type="checkbox"
-                checked={selected.has(e.serial)}
-                onChange={() => toggleSelection([e.serial])}
-                aria-label={t(`בחירת מספר ${e.serial}`, `Select number ${e.serial}`)}
-                className="h-4 w-4 shrink-0 accent-brand"
-              />
-              <SerialBadge serial={e.serial} />
-              <div className="min-w-0 flex-1">
-                <Input
-                  type="text"
-                  inputMode="numeric"
-                  dir="ltr"
-                  value={value[e.serial] ?? ''}
-                  placeholder={limit !== null ? String(limit) : '0'}
-                  aria-label={t(`כמות למספר ${e.serial}`, `Quantity for number ${e.serial}`)}
-                  onChange={(ev) => onChange({ ...value, [e.serial]: ev.target.value.replace(/\D/g, '') })}
-                  className="h-8 px-2 text-center"
-                />
-              </div>
-            </div>
+            <QuantityEntry
+              key={e.serial}
+              entry={e}
+              quantity={quantity}
+              limit={limit}
+              limitLabel={limitLabel}
+              quantityLabel={quantityLabel}
+              over={limit !== null && q > limit}
+              selected={selected.has(e.serial)}
+              onToggle={toggleSingle}
+              onQuantityChange={changeQuantity}
+              t={t}
+            />
           );
         })}
       </div>

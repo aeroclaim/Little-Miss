@@ -1,16 +1,20 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { CircleX, Download, Package, Plus, Printer, RefreshCw, Trash2 } from 'lucide-react';
+import { CircleX, FileSpreadsheet, Package, Pencil, Plus, Printer, RefreshCw, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Slider } from '@/components/ui/slider';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { dataLayer } from '@/data/dataLayer';
 import { useAppData, QUERY_KEY } from '@/hooks/useAppData';
 import { useLang } from '@/lib/lang';
-import { generatePackageContents, packageBreakdown, packageBreakdownGroups, townAssignments } from '@/lib/logic/packages';
+import { buildDistributionHistory, generatePackageContents, packageBreakdown, packageBreakdownGroups, packageHasDeliveryHistory, townAssignments, validatePackageContents } from '@/lib/logic/packages';
+import { createPackageWorkbook } from '@/lib/logic/packageSpreadsheet';
+import { itemsToMap } from '@/lib/logic/items';
+import { isDistributionPaused } from '@/lib/logic/productAvailability';
 import { todayISO } from '@/lib/logic/format';
 import PageHeader from '@/components/shared/PageHeader';
 import Section from '@/components/shared/Section';
@@ -18,52 +22,56 @@ import LoadingBlock from '@/components/shared/LoadingBlock';
 import EmptyState from '@/components/shared/EmptyState';
 import ConfirmDialog from '@/components/shared/ConfirmDialog';
 import PackageBatchForm from '@/components/packages/PackageBatchForm';
+import PackageContentsDialog from '@/components/packages/PackageContentsDialog';
 
 const DEFAULT_RECIPES = [
   { group: 'assigned', number_count: '10', copies_each: '10' },
   { group: 'outside', number_count: '30', copies_each: '1' },
 ];
 
-function csvCell(value) {
-  return `"${String(value ?? '').replace(/"/g, '""')}"`;
-}
-
-function downloadCsv(packages, t) {
-  const rows = [
-    [t('מספר חבילה', 'Package number'), t('עיר', 'Town'), t('מספרים', 'Serial numbers'), t('פירוט כמויות', 'Quantity breakdown'), t('סה״כ יחידות', 'Total units')],
-    ...packages.map((pkg) => [
-      pkg.package_number,
-      pkg.town,
-      (pkg.items || []).map((item) => item.serial_number).join(', '),
-      packageBreakdown(pkg.items),
-      pkg.total_units,
-    ]),
-  ];
-  const contents = `\uFEFF${rows.map((row) => row.map(csvCell).join(',')).join('\r\n')}`;
-  const url = URL.createObjectURL(new Blob([contents], { type: 'text/csv;charset=utf-8' }));
+function downloadPackageSpreadsheet(packages, t) {
+  const workbook = createPackageWorkbook(packages, {
+    packageNumber: t('מספר חבילה', 'Package number'),
+    town: t('עיר', 'Town'),
+    serialNumbers: t('מספרי פריטים', 'Item numbers'),
+    copiesEach: t('כמות לכל מספר', 'Copies each'),
+    totalUnits: t('סה״כ פריטים', 'Total items'),
+  });
+  const url = URL.createObjectURL(new Blob([workbook], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  }));
   const link = document.createElement('a');
   link.href = url;
-  link.download = `littlemiss-packages-${todayISO()}.csv`;
+  link.download = `littlemiss-packages-${todayISO()}.xlsx`;
   link.click();
   URL.revokeObjectURL(url);
 }
 
-function PackageQuantityGroups({ items, t, compact = false }) {
+function PackageQuantityGroups({ items, compact = false, showSerials = true, showCopies = true }) {
   const groups = packageBreakdownGroups(items);
-  if (!groups.length) return <span>—</span>;
+  if (!groups.length || (!showSerials && !showCopies)) return <span>—</span>;
   return (
     <div className={compact ? 'package-quantity-groups package-quantity-groups-compact' : 'package-quantity-groups'}>
       {groups.map(({ quantity, serials }) => (
-        <div key={quantity} className="package-quantity-group">
-          <strong>{t('כמות לכל מספר', 'Copies each')}: {quantity}</strong>
-          <span className="package-quantity-serials">{serials.join(', ')}</span>
+        <div key={quantity} className="package-quantity-group" dir="ltr">
+          {showSerials && <span className="package-quantity-serials">{serials.join(', ')}</span>}
+          {showCopies && <strong className="package-quantity-copies">*{quantity}</strong>}
         </div>
       ))}
     </div>
   );
 }
 
-function printablePackages(packages, mode, batch, t, printOutput = false) {
+const DEFAULT_STICKER_FIELDS = {
+  packageNumber: true,
+  town: true,
+  storeName: false,
+  totalUnits: true,
+  itemNumbers: true,
+  copiesEach: true,
+};
+
+function printablePackages(packages, mode, batch, t, printOutput = false, stickerFields = DEFAULT_STICKER_FIELDS, storesById = new Map()) {
   const rows = Math.max(1, Number(batch?.label_rows) || 8);
   const columns = Math.max(1, Number(batch?.label_columns) || 3);
   const perSheet = rows * columns;
@@ -102,10 +110,18 @@ function printablePackages(packages, mode, batch, t, printOutput = false) {
             >
               {page.map((pkg) => (
                 <article key={pkg.id} className="package-label">
-                  <p className="package-label-number">{t('חבילה', 'Package')} #{pkg.package_number}</p>
-                  <p className="package-label-town">{pkg.town}</p>
-                  <p><b>{t('סה״כ', 'Total')}:</b> {pkg.total_units}</p>
-                  <PackageQuantityGroups items={pkg.items} t={t} compact />
+                  {stickerFields.packageNumber && <p className="package-label-number">{t('חבילה', 'Package')} #{pkg.package_number}</p>}
+                  {stickerFields.town && <p className="package-label-town">{pkg.town}</p>}
+                  {stickerFields.storeName && storesById.get(pkg.designated_store_id)?.name && <p className="package-label-store">{t('לחנות:', 'For store:')} {storesById.get(pkg.designated_store_id).name}</p>}
+                  {stickerFields.totalUnits && <p><b>{t('סה״כ', 'Total')}:</b> {pkg.total_units}</p>}
+                  {(stickerFields.itemNumbers || stickerFields.copiesEach) && (
+                    <PackageQuantityGroups
+                      items={pkg.items}
+                      compact
+                      showSerials={stickerFields.itemNumbers}
+                      showCopies={stickerFields.copiesEach}
+                    />
+                  )}
                 </article>
               ))}
             </div>
@@ -117,25 +133,35 @@ function printablePackages(packages, mode, batch, t, printOutput = false) {
 }
 
 export default function Packages() {
-  const { t, lang } = useLang();
+  const { t } = useLang();
   const { data, model } = useAppData();
   const queryClient = useQueryClient();
   const [activeBatchId, setActiveBatchId] = useState('');
   const [creating, setCreating] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [generationMode, setGenerationMode] = useState('recipe');
   const [recipes, setRecipes] = useState(DEFAULT_RECIPES);
+  const [autoTargetUnits, setAutoTargetUnits] = useState('100');
+  const [autoMaxPerItem, setAutoMaxPerItem] = useState('');
+  const [localPercent, setLocalPercent] = useState(50);
   const [selectedIds, setSelectedIds] = useState([]);
   const [labelRows, setLabelRows] = useState('8');
   const [labelColumns, setLabelColumns] = useState('3');
+  const [stickerFields, setStickerFields] = useState(DEFAULT_STICKER_FIELDS);
   const [printMode, setPrintMode] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleteBatchTarget, setDeleteBatchTarget] = useState(null);
   const [deleteSelectionOpen, setDeleteSelectionOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [editingPackage, setEditingPackage] = useState(null);
 
-  const batches = data.packageBatches || [];
+  const batches = [...(data.packageBatches || [])].sort((a, b) =>
+    String(b.batch_date || '').localeCompare(String(a.batch_date || '')) ||
+    String(b.created_date || '').localeCompare(String(a.created_date || ''))
+  );
   const packages = data.packages || [];
+  const storesById = new Map((data.stores || []).map((store) => [store.id, store]));
   const activeBatch = useMemo(
     () => activeBatchId ? batches.find((batch) => batch.id === activeBatchId) || null : batches[0] || null,
     [batches, activeBatchId]
@@ -170,6 +196,7 @@ export default function Packages() {
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY });
   const togglePackage = (id) => setSelectedIds((current) => current.includes(id) ? current.filter((selected) => selected !== id) : [...current, id]);
+  const toggleStickerField = (field) => setStickerFields((current) => ({ ...current, [field]: !current[field] }));
 
   const createBatch = async (townCounts) => {
     setSaving(true);
@@ -191,11 +218,12 @@ export default function Packages() {
         label_columns: 3,
       });
       const firstNumber = packages.reduce((maximum, pkg) => Math.max(maximum, Number(pkg.package_number) || 0), 0) + 1;
-      const newPackages = townCounts.flatMap(({ town, count }, townIndex) =>
+      const newPackages = townCounts.flatMap(({ town, count, designated_store_id }, townIndex) =>
         Array.from({ length: count }, (_, packageIndex) => ({
           batch_id: batch.id,
           package_number: firstNumber + townCounts.slice(0, townIndex).reduce((sum, item) => sum + item.count, 0) + packageIndex,
           town,
+          designated_store_id: designated_store_id || undefined,
           items: [],
           total_units: 0,
           status: 'draft',
@@ -218,10 +246,12 @@ export default function Packages() {
     setSaving(true);
     setError('');
     try {
-      const validRecipes = recipes
-        .map((recipe) => ({ ...recipe, number_count: Math.floor(Number(recipe.number_count)), copies_each: Math.floor(Number(recipe.copies_each)) }))
-        .filter((recipe) => recipe.number_count > 0 && recipe.copies_each > 0);
-      if (!validRecipes.length) throw new Error(t('הוסיפו לפחות שורת הרכב אחת עם מספרים וכמויות.', 'Add at least one recipe line with a number count and copies.'));
+      const validRecipes = generationMode === 'recipe'
+        ? recipes
+          .map((recipe) => ({ ...recipe, number_count: Math.floor(Number(recipe.number_count)), copies_each: Math.floor(Number(recipe.copies_each)) }))
+          .filter((recipe) => recipe.number_count > 0 && recipe.copies_each > 0)
+        : [];
+      if (generationMode === 'recipe' && !validRecipes.length) throw new Error(t('הוסיפו לפחות שורת הרכב אחת עם מספרים וכמויות.', 'Add at least one recipe line with a number count and copies.'));
       const withAssignments = targets.map((pkg) => {
         return {
           ...pkg,
@@ -234,6 +264,11 @@ export default function Packages() {
         catalog: model.catalog,
         stock: model.stock,
         existingPackages: packages,
+        history: buildDistributionHistory(data.deliveries || [], data.stores || []),
+        mode: generationMode,
+        targetUnits: Number(autoTargetUnits),
+        localPercent,
+        maxPerItem: autoMaxPerItem === '' ? null : Number(autoMaxPerItem),
       });
       for (const pkg of generated) {
         await dataLayer.update('packages', pkg.id, {
@@ -245,6 +280,36 @@ export default function Packages() {
       await refresh();
     } catch (generationError) {
       setError(generationError.message || t('יצירת תכולת החבילות נכשלה.', 'Could not generate package contents.'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const savePackageContents = async (pkg, items, allowStockOverride) => {
+    setSaving(true);
+    setError('');
+    try {
+      if (!['draft', 'ready'].includes(pkg.status)) throw new Error('Only draft and ready packages can be edited');
+      validatePackageContents({ pkg, items, stock: model.stock, catalog: model.catalog, allowStockOverride });
+      const previousQuantities = itemsToMap(pkg.items);
+      const pausedAdditions = items.filter((item) =>
+        item.quantity > (previousQuantities[item.serial_number] || 0) &&
+        isDistributionPaused(model.entryBySerial[item.serial_number]?.product)
+      );
+      if (pausedAdditions.length && !window.confirm(t(
+        `המספרים ${pausedAdditions.map((item) => item.serial_number).join(', ')} הושהו להפצה. להוסיף אותם לחבילה בכל זאת?`,
+        `Items ${pausedAdditions.map((item) => item.serial_number).join(', ')} are paused for distribution. Add them to this package anyway?`
+      ))) return;
+      const totalUnits = items.reduce((sum, item) => sum + item.quantity, 0);
+      await dataLayer.update('packages', pkg.id, {
+        items,
+        total_units: totalUnits,
+        status: totalUnits ? 'ready' : 'draft',
+      });
+      setEditingPackage(null);
+      await refresh();
+    } catch (editError) {
+      setError(editError.message || t('שמירת תכולת החבילה נכשלה.', 'Could not save package contents.'));
     } finally {
       setSaving(false);
     }
@@ -266,11 +331,11 @@ export default function Packages() {
   };
 
   const deletePackages = async (targetPackages, batch = null) => {
-    const protectedPackages = targetPackages.filter((pkg) => pkg.status === 'delivered');
+    const protectedPackages = targetPackages.filter((pkg) => packageHasDeliveryHistory(pkg, data.deliveries || []));
     if (protectedPackages.length) {
       setError(t(
-        'לא ניתן למחוק חבילות שכבר סופקו; רשומת האספקה נשמרת בהיסטוריה.',
-        'Delivered packages cannot be deleted because their delivery records are retained.'
+        `יש למחוק קודם את רשומות האספקה של החבילות ${protectedPackages.map((pkg) => `#${pkg.package_number}`).join(', ')}.`,
+        `Remove the current delivery records for packages ${protectedPackages.map((pkg) => `#${pkg.package_number}`).join(', ')} before deleting them.`
       ));
       return false;
     }
@@ -295,7 +360,9 @@ export default function Packages() {
     }
   };
 
-  const deletableSelectedPackages = batchPackages.filter((pkg) => selectedIds.includes(pkg.id) && pkg.status !== 'delivered');
+  const deletableSelectedPackages = batchPackages.filter((pkg) =>
+    selectedIds.includes(pkg.id) && !packageHasDeliveryHistory(pkg, data.deliveries || [])
+  );
   const deleteSelectedPackages = () => deletePackages(deletableSelectedPackages);
 
   const deleteBatch = () => {
@@ -351,7 +418,59 @@ export default function Packages() {
           {activeBatch && (
             <div className="space-y-5">
               <Section title={t('הגדרת תכולה', 'Package recipe')} description={t('מספרים שונים לכל חבילה; הכמות היא מספר עותקים מכל מספר.', 'Distinct numbers per package; copies is the amount of each number.')} bodyClassName="space-y-4">
-                <div className="space-y-2">
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" variant={generationMode === 'recipe' ? 'default' : 'outline'} onClick={() => setGenerationMode('recipe')}>
+                    {t('הרכב ידני', 'Recipe')}
+                  </Button>
+                  <Button type="button" variant={generationMode === 'auto' ? 'default' : 'outline'} onClick={() => setGenerationMode('auto')}>
+                    {t('מילוי אוטומטי לפי מלאי', 'Auto-fill by stock')}
+                  </Button>
+                </div>
+                {generationMode === 'auto' ? (
+                  <div className="space-y-5 rounded-lg border p-4">
+                    <label className="block max-w-xs space-y-1.5 text-sm font-medium">
+                      <span>{t('יעד יחידות לכל חבילה', 'Target units per package')}</span>
+                      <Input
+                        type="number"
+                        min="1"
+                        step="1"
+                        dir="ltr"
+                        value={autoTargetUnits}
+                        onChange={(event) => setAutoTargetUnits(event.target.value === '' ? '' : String(Math.max(0, Math.floor(Number(event.target.value) || 0))))}
+                        onBlur={() => setAutoTargetUnits(String(Math.max(1, Math.floor(Number(autoTargetUnits) || 1))))}
+                      />
+                    </label>
+                    <label className="block max-w-xs space-y-1.5 text-sm font-medium">
+                      <span>{t('מקסימום עותקים מאותו מספר (ריק = ללא הגבלה)', 'Max copies of one item (blank = no limit)')}</span>
+                      <Input
+                        type="number"
+                        min="1"
+                        step="1"
+                        dir="ltr"
+                        value={autoMaxPerItem}
+                        onChange={(event) => setAutoMaxPerItem(event.target.value === '' ? '' : String(Math.max(1, Math.floor(Number(event.target.value) || 1))))}
+                      />
+                    </label>
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between gap-3 text-sm font-medium">
+                        <span>{t(`מקומיים ${localPercent}%`, `Local ${localPercent}%`)}</span>
+                        <span>{t(`זרים ${100 - localPercent}%`, `Foreign ${100 - localPercent}%`)}</span>
+                      </div>
+                      <Slider
+                        min={0}
+                        max={100}
+                        step={5}
+                        value={[localPercent]}
+                        onValueChange={([value]) => setLocalPercent(value)}
+                        aria-label={t('אחוז פריטים מקומיים', 'Local item percentage')}
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        {t('היחס מחושב לפי יחידות לכל האצווה. המערכת מתכננת את כל החבילות יחד, מפזרת מלאי חסר ביניהן ומעדיפה מספרים שהגיעו פחות לעיר או לחנות המיועדת; פריטים שהושהו אינם נכללים.', 'The ratio is by units across the whole batch. All packages are planned together, scarce stock is shared evenly, and items delivered less to the town or designated store are preferred; paused items are excluded.')}
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
                   {recipes.map((recipe, index) => (
                     <div key={index} className="grid items-end gap-3 rounded-lg border p-3 sm:grid-cols-[minmax(0,1fr)_minmax(145px,0.8fr)_minmax(145px,0.8fr)_auto]">
                       <label className="space-y-1.5 text-sm font-medium">
@@ -393,16 +512,19 @@ export default function Packages() {
                       <Button type="button" variant="outline" onClick={() => setRecipes((current) => current.filter((_, i) => i !== index))}>{t('הסרה', 'Remove')}</Button>
                     </div>
                   ))}
-                </div>
+                  </div>
+                )}
                 <div className="flex flex-wrap gap-2">
-                  <Button type="button" variant="outline" onClick={() => setRecipes((current) => [...current, { group: 'assigned', number_count: '1', copies_each: '1' }])}>
-                    <Plus className="h-4 w-4" />{t('שורת הרכב', 'Add recipe line')}
-                  </Button>
+                  {generationMode === 'recipe' && (
+                    <Button type="button" variant="outline" onClick={() => setRecipes((current) => [...current, { group: 'assigned', number_count: '1', copies_each: '1' }])}>
+                      <Plus className="h-4 w-4" />{t('שורת הרכב', 'Add recipe line')}
+                    </Button>
+                  )}
                   <Button type="button" disabled={saving || !selectedBuildPackages.length} onClick={generate}>
                     <RefreshCw className="h-4 w-4" />{saving ? t('מכין...', 'Preparing...') : t(`יצירת תכולה ל-${selectedBuildPackages.length} חבילות`, `Generate ${selectedBuildPackages.length} packages`)}
                   </Button>
                 </div>
-                <p className="text-xs text-muted-foreground">{t('המערכת בוחרת מספרים באקראי, מעדיפה מלאי גבוה וזמינות, ולא כוללת פריטים שהושהו.', 'Numbers are randomized with a preference for higher remaining stock; paused items are excluded.')}</p>
+                {generationMode === 'recipe' && <p className="text-xs text-muted-foreground">{t('כל החבילות מחושבות יחד ובסבבים, כך שמספרים ומלאי מתחלקים ביניהן לפני שחבילה אחת מתמלאת. מספרים שהגיעו פחות לעיר או לחנות המיועדת מקבלים עדיפות, ומלאי גבוה עוזר כשנתוני ההיסטוריה דומים. פריטים שהושהו אינם נכללים.', 'All selected packages are calculated together in rounds, so stock and item numbers are shared before any one package is filled. Items delivered less to the town or designated store are prioritized, with higher stock breaking ties. Paused items are excluded.')}</p>}
               </Section>
 
               <Section title={t('חבילות', 'Packages')} bodyClassName="space-y-4">
@@ -424,11 +546,21 @@ export default function Packages() {
                         <div className="min-w-32 font-semibold">
                           <span className="block">{t('חבילה', 'Package')} #{pkg.package_number}</span>
                           <span className="block text-sm text-brand">{t('עיר', 'Town')}: {pkg.town || t('לא צוינה עיר', 'Town not set')}</span>
+                          {pkg.designated_store_id && pkg.status !== 'delivered' && (
+                            <span className="mt-1 inline-flex rounded-full bg-primary/10 px-2 py-1 text-xs font-medium text-primary">
+                              {t('מיועד לחנות:', 'For store:')} {storesById.get(pkg.designated_store_id)?.name || t('חנות לא זמינה', 'Store unavailable')}
+                            </span>
+                          )}
                         </div>
                         <div className="min-w-0 flex-1 text-sm text-muted-foreground">{pkg.items?.length ? packageBreakdown(pkg.items) : t('טרם הוגדרה תכולה', 'Contents not generated')}</div>
                         <span className="text-sm tabular-nums">{pkg.total_units || 0} {t('יח׳', 'units')}</span>
                         <span className="rounded-full bg-muted px-2 py-1 text-xs">{t(pkg.status, pkg.status)}</span>
-                        {['draft', 'ready'].includes(pkg.status) && <Button type="button" variant="ghost" size="icon" title={t('ביטול ושחרור מלאי', 'Cancel and release stock')} onClick={() => cancelPackage(pkg)}><CircleX className="h-4 w-4 text-muted-foreground" /></Button>}
+                        {['draft', 'ready'].includes(pkg.status) && (
+                          <>
+                            <Button type="button" variant="outline" size="sm" onClick={() => setEditingPackage(pkg)}><Pencil className="h-4 w-4" />{t('עריכת תכולה', 'Edit contents')}</Button>
+                            <Button type="button" variant="ghost" size="icon" title={t('ביטול ושחרור מלאי', 'Cancel and release stock')} onClick={() => cancelPackage(pkg)}><CircleX className="h-4 w-4 text-muted-foreground" /></Button>
+                          </>
+                        )}
                         <Button type="button" variant="ghost" size="icon" title={t('מחיקת חבילה', 'Delete package')} aria-label={t(`מחיקת חבילה ${pkg.package_number}`, `Delete package ${pkg.package_number}`)} onClick={() => setDeleteTarget(pkg)}><Trash2 className="h-4 w-4 text-destructive" /></Button>
                       </div>
                     ))}
@@ -438,7 +570,7 @@ export default function Packages() {
               {!!selectedExportPackages.length && (
                 <Section title={t(`ייצוא והדפסה (${selectedExportPackages.length})`, `Export and print (${selectedExportPackages.length})`)} description={t('הייצוא כולל רק חבילות מוכנות או שכבר סופקו מתוך הבחירה.', 'Exports include only built or delivered packages from your selection.')} bodyClassName="space-y-4">
                   <div className="flex flex-wrap gap-2">
-                    <Button type="button" variant="outline" onClick={() => downloadCsv(selectedExportPackages, t)}><Download className="h-4 w-4" />CSV</Button>
+                    <Button type="button" variant="outline" onClick={() => downloadPackageSpreadsheet(selectedExportPackages, t)}><FileSpreadsheet className="h-4 w-4" />{t('הורדת Excel', 'Download Excel')}</Button>
                     <Button type="button" variant="outline" onClick={() => setPrintMode('list')}><Printer className="h-4 w-4" />{t('הדפסת רשימה', 'Print list')}</Button>
                     <Button type="button" variant="outline" onClick={() => setPrintMode('labels')}><Printer className="h-4 w-4" />{t('הדפסת מדבקות A4', 'Print A4 labels')}</Button>
                   </div>
@@ -453,22 +585,52 @@ export default function Packages() {
           )}
         </div>
       )}
-      {creating && <PackageBatchForm towns={model.towns} onClose={() => setCreating(false)} onCreate={createBatch} saving={saving} />}
+      {creating && <PackageBatchForm towns={model.towns} stores={data.stores || []} onClose={() => setCreating(false)} onCreate={createBatch} saving={saving} />}
+      {editingPackage && (
+        <PackageContentsDialog
+          pkg={editingPackage}
+          catalog={model.catalog}
+          stock={model.stock}
+          onClose={() => setEditingPackage(null)}
+          onSave={(items) => savePackageContents(editingPackage, items)}
+          saving={saving}
+        />
+      )}
       <Dialog open={!!printMode} onOpenChange={(open) => { if (!open) setPrintMode(null); }}>
         <DialogContent className="max-h-[94vh] max-w-5xl overflow-y-auto">
           <DialogTitle>{printMode === 'labels' ? t('מדבקות חבילות', 'Package stickers') : t('רשימת חבילות', 'Package list')}</DialogTitle>
+          {printMode === 'labels' && (
+            <div className="grid gap-2 rounded-lg border bg-muted/30 p-3 sm:grid-cols-2">
+              {[
+                ['packageNumber', t('מספר חבילה', 'Package number')],
+                ['town', t('עיר', 'Town')],
+                ['storeName', t('שם החנות המומלצת', 'Recommended shop name')],
+                ['totalUnits', t('סה״כ יחידות', 'Total units')],
+                ['itemNumbers', t('מספרי הפריטים המדויקים', 'Exact item numbers')],
+                ['copiesEach', t('כמות לכל מספר (*N)', 'Copies per number (*N)')],
+              ].map(([field, label]) => (
+                <label key={field} className="flex cursor-pointer items-center gap-2 text-sm">
+                  <Checkbox checked={stickerFields[field]} onCheckedChange={() => toggleStickerField(field)} />
+                  <span>{label}</span>
+                </label>
+              ))}
+            </div>
+          )}
           <div className="flex justify-end"><Button type="button" onClick={() => window.print()}><Printer className="h-4 w-4" />{t('הדפסה', 'Print')}</Button></div>
-          {activeBatch && printablePackages(selectedExportPackages, printMode, { ...activeBatch, label_rows: labelRows, label_columns: labelColumns }, t)}
+          {activeBatch && printablePackages(selectedExportPackages, printMode, { ...activeBatch, label_rows: labelRows, label_columns: labelColumns }, t, false, stickerFields, storesById)}
         </DialogContent>
       </Dialog>
       {printMode && activeBatch && createPortal(
-        printablePackages(selectedExportPackages, printMode, { ...activeBatch, label_rows: labelRows, label_columns: labelColumns }, t, true),
+        printablePackages(selectedExportPackages, printMode, { ...activeBatch, label_rows: labelRows, label_columns: labelColumns }, t, true, stickerFields, storesById),
         document.body
       )}
       {deleteTarget && (
         <ConfirmDialog
           title={t(`למחוק את חבילה ${deleteTarget.package_number}?`, `Delete package ${deleteTarget.package_number}?`)}
-          text={t('הפעולה אינה ניתנת לביטול. חבילות שכבר סופקו לא ניתנות למחיקה.', 'This cannot be undone. Packages that have already been delivered cannot be deleted.')}
+          text={t(
+            'החבילה תפורק ותוסר מהתכנון. אם רשומת האספקה כבר נמחקה, המלאי יישאר זמין במחסן. חבילות שמקושרות כרגע לאספקה יש למחוק מהאספקה תחילה.',
+            'This dismantles and removes the package from the plan. If its delivery record was already deleted, its contents remain available in warehouse stock. Remove any currently linked delivery first.'
+          )}
           confirmLabel={t('מחיקת חבילה', 'Delete package')}
           busy={deleting}
           onConfirm={deletePackage}
@@ -478,7 +640,10 @@ export default function Packages() {
       {deleteSelectionOpen && (
         <ConfirmDialog
           title={t(`למחוק ${deletableSelectedPackages.length} חבילות נבחרות?`, `Delete ${deletableSelectedPackages.length} selected packages?`)}
-          text={t('החבילות שסופקו לא יימחקו. ביטול הפעולה אינו אפשרי.', 'Delivered packages will be kept. This action cannot be undone.')}
+          text={t(
+            'החבילות שנבחרו יפורקו והמלאי שלהן יהיה זמין במחסן, כל עוד רשומות האספקה שלהן כבר נמחקו. חבילות עם אספקה קיימת לא יימחקו.',
+            'Selected packages will be dismantled and their contents available in warehouse stock if their delivery records have already been removed. Packages with current deliveries will be kept.'
+          )}
           confirmLabel={t('מחיקת החבילות', 'Delete packages')}
           busy={deleting}
           onConfirm={deleteSelectedPackages}
@@ -489,8 +654,8 @@ export default function Packages() {
         <ConfirmDialog
           title={t(`למחוק את אצוות ${deleteBatchTarget.batch_date}?`, `Delete the batch from ${deleteBatchTarget.batch_date}?`)}
           text={t(
-            `כל ${packages.filter((pkg) => pkg.batch_id === deleteBatchTarget.id).length} החבילות באצווה זו יימחקו וישוחרר מלאי ששמור בהן. אצווה עם חבילות שכבר סופקו לא ניתנת למחיקה.`,
-            `All ${packages.filter((pkg) => pkg.batch_id === deleteBatchTarget.id).length} packages in this batch will be deleted and reserved stock released. A batch containing delivered packages cannot be deleted.`
+            `כל החבילות באצווה יוסרו והמלאי ששמור בהן ישתחרר. יש למחוק תחילה רשומות אספקה שעדיין מקושרות לחבילות.`,
+            'All packages in the batch will be removed and reserved stock released. Remove any current delivery records linked to its packages first.'
           )}
           confirmLabel={t('מחיקת אצווה', 'Delete batch')}
           busy={deleting}

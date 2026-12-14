@@ -12,7 +12,7 @@ export default function StoreShelf({ stats }) {
     <div className="flex flex-wrap gap-2">
       {shelf.map(([serial, qty]) => (
         <span key={serial} className="inline-flex items-center gap-2 rounded-full border bg-card py-1 ps-1 pe-3 text-sm">
-          <SerialBadge serial={Number(serial)} size="sm" />
+          <SerialBadge serial={/^[1-9]\d*$/.test(serial) ? Number(serial) : serial} size="sm" />
           <b className="tabular-nums">{num(qty)}</b>
         </span>
       ))}

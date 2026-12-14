@@ -13,8 +13,8 @@ import RowActions from '@/components/shared/RowActions';
 import ModelBadge from '@/components/shared/ModelBadge';
 import useDeleteFlow from '@/components/shared/useDeleteFlow';
 import DeliveryForm from '@/components/deliveries/DeliveryForm';
-import PriceTiers from '@/components/deliveries/PriceTiers';
-import SerialBadge from '@/components/shared/SerialBadge';
+import TransactionItems from '@/components/shared/TransactionItems';
+import { productItemsTotal } from '@/lib/logic/otherProducts';
 
 export default function Deliveries() {
   const { t, num, money, date } = useLang();
@@ -38,7 +38,8 @@ export default function Deliveries() {
         return numbers.length ? numbers.map((number) => `#${number}`).join(', ') : '—';
       },
     },
-    { key: 'units', header: t('יחידות', 'Units'), sort: (d) => d.total_units, cell: (d) => num(d.total_units) },
+    { key: 'items', header: t('פריטים', 'Items'), cell: (delivery) => <TransactionItems record={delivery} products={data.otherProducts} /> },
+    { key: 'units', header: t('כל היחידות', 'Total units'), sort: (d) => Number(d.total_units || 0) + productItemsTotal(d.other_product_items), cell: (d) => num(Number(d.total_units || 0) + productItemsTotal(d.other_product_items)) },
     { key: 'value', header: t('שווי', 'Value'), sort: (d) => d.total_value, cell: (d) => money(d.total_value) },
     {
       key: 'actions',
@@ -58,7 +59,6 @@ export default function Deliveries() {
   return (
     <>
       <PageHeader title={t('אספקות', 'Deliveries')} actions={<Button onClick={() => setForm({})}><Plus className="h-4 w-4" />{t('אספקה חדשה', 'New delivery')}</Button>} />
-      <PriceTiers />
       <DataTable
         columns={columns} rows={data.deliveries}
         empty={<EmptyState icon={Truck} title={t('אין אספקות עדיין', 'No deliveries yet')} text={t('רשמו אספקה לחנות.', 'Record a delivery to a store.')} />}
@@ -78,16 +78,10 @@ export default function Deliveries() {
                   <p><b>{t('חבילות', 'Packages')}:</b> {(printDelivery.package_ids || (printDelivery.package_id ? [printDelivery.package_id] : []))
                     .map((id) => data.packages.find((pkg) => pkg.id === id)?.package_number).filter((number) => number !== undefined).map((number) => `#${number}`).join(', ') || '—'}</p>
                 </header>
-                <div className="flex flex-wrap gap-2">
-                  {(printDelivery.items || []).map((item) => (
-                    <span key={item.serial_number} className="flex items-center gap-1 rounded-full border pe-2">
-                      <SerialBadge serial={item.serial_number} size="sm" />×{item.quantity}
-                    </span>
-                  ))}
-                </div>
+                <TransactionItems record={printDelivery} products={data.otherProducts} />
                 <div className="border-t pt-3 text-sm">
-                  <b>{printDelivery.total_units || 0} {t('יחידות', 'units')}</b>
-                  {' · '}{money(printDelivery.unit_price || 0)} {t('ליחידה', 'per unit')}
+                  <b>{num(Number(printDelivery.total_units || 0) + productItemsTotal(printDelivery.other_product_items))} {t('יחידות', 'units')}</b>
+                  {' · '}{money(printDelivery.unit_price || 0)} {t('מחיר ממוצע למחברת', 'avg. per notebook')}
                   {' · '}{money(printDelivery.total_value || 0)}
                 </div>
               </div>

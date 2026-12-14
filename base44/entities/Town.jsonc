@@ -9,9 +9,9 @@
     "assigned_serials": {
       "type": "array",
       "items": {
-        "type": "integer"
+        "type": ["integer", "string"]
       },
-      "description": "Serial numbers assigned to this town"
+      "description": "Numeric or alphabetic item identifiers assigned to this town"
     },
     "notes": {
       "type": "string"

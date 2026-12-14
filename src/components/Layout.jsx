@@ -2,8 +2,8 @@ import React, { useRef } from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import {
-  BookOpen, ClipboardList, Download, Gem, Languages, LayoutDashboard, LogOut, MapPin, Printer, Receipt,
-  Package, Settings, ShoppingBag, Store, Truck, Undo2, Wallet,
+  BookOpen, ClipboardList, Download, FileText, Gem, Languages, LayoutDashboard, LogOut, MapPin, Printer, Receipt,
+  Package, Settings, ShoppingBag, Store, Tags, Truck, Undo2, Wallet,
 } from 'lucide-react';
 import { Upload } from 'lucide-react';
 import { base44 } from '@/api/base44Client';
@@ -15,6 +15,7 @@ import { isDesktop } from '@/lib/runtime';
 import { Button } from '@/components/ui/button';
 import { Image } from '@/components/ui/image';
 import WelcomeGate from '@/components/welcome/WelcomeGate';
+import DocumentSync from '@/components/documents/DocumentSync';
 import { cn } from '@/lib/utils';
 
 const NAV = [
@@ -24,10 +25,13 @@ const NAV = [
   { to: '/stores', he: 'חנויות', en: 'Stores', icon: Store },
   { to: '/deliveries', he: 'אספקות', en: 'Deliveries', icon: Truck },
   { to: '/packages', he: 'אריזת חבילות', en: 'Package builder', icon: Package },
+  { to: '/other-products', he: 'מוצרים נוספים', en: 'Other products', icon: Tags },
   { to: '/expenses', he: 'הוצאות', en: 'Expenses', icon: Receipt },
+  { to: '/financial-report', he: 'דוח כספי', en: 'Financial report', icon: Wallet },
   { to: '/sales', he: 'דיווחי מכירות', en: 'Sales reports', icon: ShoppingBag },
   { to: '/returns', he: 'החזרות', en: 'Returns', icon: Undo2 },
   { to: '/payments', he: 'תשלומים', en: 'Payments', icon: Wallet },
+  { to: '/documents', he: 'מסמכים', en: 'Documents', icon: FileText },
   { to: '/preorders', he: 'הזמנות מראש', en: 'Preorders', icon: ClipboardList },
   { to: '/towns', he: 'ערים', en: 'Towns', icon: MapPin },
   { to: '/rarity', he: 'נדירות', en: 'Rarity', icon: Gem },
@@ -65,6 +69,7 @@ export default function Layout() {
   return (
     <DataProvider>
       <WelcomeGate>
+        <DocumentSync />
         <div className="min-h-screen bg-wash md:flex">
           <aside className="bg-sidebar text-sidebar-foreground md:sticky md:top-0 md:flex md:h-screen md:w-60 md:shrink-0 md:flex-col">
             <div className="flex items-center gap-3 border-b border-sidebar-border px-5 py-5">

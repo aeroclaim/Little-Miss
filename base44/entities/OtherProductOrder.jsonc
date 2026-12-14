@@ -1,0 +1,27 @@
+{
+  "name": "OtherProductOrder",
+  "type": "object",
+  "properties": {
+    "order_date": { "type": "string", "format": "date" },
+    "provider": { "type": "string" },
+    "reference": { "type": "string" },
+    "total_price": { "type": "number" },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "product_id": { "type": "string" },
+          "quantity": { "type": "integer" },
+          "packaged": { "type": "boolean", "default": false },
+          "ready_quantity": {
+            "type": "integer",
+            "description": "Quantity packaged and available to sell"
+          }
+        },
+        "required": ["product_id", "quantity"]
+      }
+    }
+  },
+  "required": ["order_date", "items", "total_price"]
+}

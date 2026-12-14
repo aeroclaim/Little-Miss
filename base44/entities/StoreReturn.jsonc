@@ -16,10 +16,16 @@
         "type": "object",
         "properties": {
           "serial_number": {
-            "type": "integer"
+            "type": ["integer", "string"]
           },
           "quantity": {
             "type": "integer"
+          },
+          "unit_price": {
+            "type": "number"
+          },
+          "line_value": {
+            "type": "number"
           },
           "faulty_quantity": {
             "type": "integer"
@@ -31,6 +37,21 @@
         ]
       }
     },
+    "other_product_items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "product_id": { "type": "string" },
+          "quantity": { "type": "integer" },
+          "unit_price": { "type": "number" },
+          "line_value": { "type": "number" },
+          "faulty_quantity": { "type": "integer" }
+        },
+        "required": ["product_id", "quantity"]
+      }
+    },
+    "other_product_units": { "type": "integer" },
     "total_units": {
       "type": "integer"
     },

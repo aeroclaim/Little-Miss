@@ -18,6 +18,19 @@
       "type": "integer",
       "description": "Last serial number of the collection (inclusive)"
     },
+    "identifier_type": {
+      "type": "string",
+      "enum": ["numbers", "letters"],
+      "default": "numbers"
+    },
+    "identifier_from": {
+      "type": "string",
+      "description": "First alphabetic identifier in the collection"
+    },
+    "identifier_to": {
+      "type": "string",
+      "description": "Last alphabetic identifier in the collection"
+    },
     "tone": {
       "type": "string",
       "description": "Optional RGB hex color for serial number badges; older named palette keys remain supported"
@@ -27,8 +40,6 @@
     }
   },
   "required": [
-    "name",
-    "serial_from",
-    "serial_to"
+    "name"
   ]
 }

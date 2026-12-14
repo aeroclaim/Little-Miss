@@ -3,8 +3,8 @@
   "type": "object",
   "properties": {
     "serial_number": {
-      "type": "integer",
-      "description": "Unique serial number of this Little Miss variation (1-250 and growing)"
+      "type": ["integer", "string"],
+      "description": "Unique numeric serial or alphabetic item identifier"
     },
     "name": {
       "type": "string",
@@ -13,6 +13,10 @@
     "name_en": {
       "type": "string",
       "description": "Optional English name"
+    },
+    "default_price": {
+      "type": "number",
+      "description": "Legacy per-identifier price; retained for old records and ignored by shared notebook pricing"
     },
     "file_link": {
       "type": "string",
@@ -26,7 +30,7 @@
     "not_for_sale": {
       "type": "boolean",
       "default": false,
-      "description": "Prevent adding this item to packages and new store deliveries"
+      "description": "Legacy flag migrated into distribution_paused; retained for existing records"
     },
     "notes": {
       "type": "string"

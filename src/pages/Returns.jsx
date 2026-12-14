@@ -16,6 +16,8 @@ import StoreName from '@/components/shared/StoreName';
 import useDeleteFlow from '@/components/shared/useDeleteFlow';
 import ReturnForm from '@/components/returns/ReturnForm';
 import ReturnsAnalysis from '@/components/returns/ReturnsAnalysis';
+import TransactionItems from '@/components/shared/TransactionItems';
+import { productItemsTotal } from '@/lib/logic/otherProducts';
 
 export default function Returns() {
   const { t, dir, num, money, date } = useLang();
@@ -29,15 +31,19 @@ export default function Returns() {
   const rows = data.returns.filter((r) => matchesStore(model.storeById[r.store_id], query));
   const totals = {
     date: t('סה״כ', 'Total'),
-    units: num(rows.reduce((sum, r) => sum + (r.total_units || 0), 0)),
-    faulty: num(rows.reduce((sum, r) => sum + (r.faulty_units || 0), 0)),
+    units: num(rows.reduce((sum, r) => sum + Number(r.total_units || 0) + productItemsTotal(r.other_product_items), 0)),
+    faulty: num(rows.reduce((sum, r) => sum + Number(r.faulty_units || 0) + productItemsTotal(r.other_product_items, 'faulty_quantity'), 0)),
     credit: money(rows.reduce((sum, r) => sum + (r.credit_value || 0), 0)),
   };
   const columns = [
     { key: 'date', header: t('תאריך', 'Date'), sort: (r) => r.return_date, firstSort: 'desc', cell: (r) => date(r.return_date) },
     { key: 'store', header: t('חנות', 'Store'), sort: (r) => model.storeById[r.store_id]?.name || '', cell: (r) => <StoreName store={model.storeById[r.store_id]} /> },
-    { key: 'units', header: t('יחידות', 'Units'), sort: (r) => r.total_units, cell: (r) => num(r.total_units) },
-    { key: 'faulty', header: t('תקולים', 'Faulty'), sort: (r) => r.faulty_units || 0, cell: (r) => (r.faulty_units ? <span className="font-medium text-rose-700">{num(r.faulty_units)}</span> : '—') },
+    { key: 'units', header: t('כל היחידות', 'Total units'), sort: (r) => Number(r.total_units || 0) + productItemsTotal(r.other_product_items), cell: (r) => num(Number(r.total_units || 0) + productItemsTotal(r.other_product_items)) },
+    { key: 'items', header: t('פריטים שהוחזרו', 'Items returned'), cell: (ret) => <TransactionItems record={ret} products={data.otherProducts} /> },
+    { key: 'faulty', header: t('תקולים', 'Faulty'), sort: (r) => Number(r.faulty_units || 0) + productItemsTotal(r.other_product_items, 'faulty_quantity'), cell: (r) => {
+      const faulty = Number(r.faulty_units || 0) + productItemsTotal(r.other_product_items, 'faulty_quantity');
+      return faulty ? <span className="font-medium text-rose-700">{num(faulty)}</span> : '—';
+    } },
     { key: 'credit', header: t('זיכוי', 'Credit'), sort: (r) => r.credit_value || 0, cell: (r) => (r.credit_value ? money(r.credit_value) : '—') },
     { key: 'reason', header: t('סיבה', 'Reason'), cell: (r) => r.reason || '—' },
     { key: 'actions', header: '', align: 'end', cell: (r) => <RowActions onEdit={() => setForm(r)} onDelete={() => del.ask(r)} /> },

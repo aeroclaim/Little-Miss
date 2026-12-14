@@ -22,10 +22,14 @@
         "type": "object",
         "properties": {
           "serial_number": {
-            "type": "integer"
+            "type": ["integer", "string"]
           },
           "quantity": {
             "type": "integer"
+          },
+          "ready_quantity": {
+            "type": "integer",
+            "description": "Copies ready and added to warehouse stock"
           }
         },
         "required": [

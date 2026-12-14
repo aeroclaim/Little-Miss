@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Toaster } from "@/components/ui/toaster"
 import { QueryClientProvider } from '@tanstack/react-query'
 import { queryClientInstance } from '@/lib/query-client'
@@ -26,10 +27,14 @@ import Payments from '@/pages/Payments';
 import Preorders from '@/pages/Preorders';
 import Towns from '@/pages/Towns';
 import Packages from '@/pages/Packages';
+import OtherProducts from '@/pages/OtherProducts';
 import Expenses from '@/pages/Expenses';
+import FinancialReport from '@/pages/FinancialReport';
 import Rarity from '@/pages/Rarity';
 import Settings from '@/pages/Settings';
+import Documents from '@/pages/Documents';
 import { isDesktop } from '@/lib/runtime';
+import { currentUnsavedChangesLanguage, hasUnsavedChanges } from '@/lib/unsavedChanges';
 
 const AuthenticatedApp = () => {
   const { isLoadingAuth, isLoadingPublicSettings, authError, navigateToLogin } = useAuth();
@@ -72,10 +77,13 @@ const AuthenticatedApp = () => {
           <Route path="/sales" element={<Sales />} />
           <Route path="/returns" element={<Returns />} />
           <Route path="/payments" element={<Payments />} />
+          <Route path="/documents" element={<Documents />} />
           <Route path="/preorders" element={<Preorders />} />
           <Route path="/towns" element={<Towns />} />
           <Route path="/packages" element={<Packages />} />
+          <Route path="/other-products" element={<OtherProducts />} />
           <Route path="/expenses" element={<Expenses />} />
+          <Route path="/financial-report" element={<FinancialReport />} />
           <Route path="/rarity" element={<Rarity />} />
           <Route path="/settings" element={<Settings />} />
         </Route>
@@ -88,6 +96,18 @@ const AuthenticatedApp = () => {
 
 function App() {
   const Router = isDesktop ? HashRouter : BrowserRouter;
+  useEffect(() => {
+    if (isDesktop) return undefined;
+    const preventLeavingWithUnsavedChanges = (event) => {
+      if (!hasUnsavedChanges()) return;
+      event.preventDefault();
+      event.returnValue = currentUnsavedChangesLanguage() === 'he'
+        ? 'יש שינויים שלא נשמרו.'
+        : 'You have unsaved changes.';
+    };
+    window.addEventListener('beforeunload', preventLeavingWithUnsavedChanges);
+    return () => window.removeEventListener('beforeunload', preventLeavingWithUnsavedChanges);
+  }, []);
 
   return (
     <AuthProvider>

@@ -1,7 +1,7 @@
 // Turns the raw tables into everything the screens need, in one pass. Pure function.
 import { indexBy } from './format';
 import { buildCatalog, sortCollections, toneOf } from './serials';
-import { computeStock, computeStoreStats } from './inventory';
+import { computeOtherProductStock, computeOtherProductStoreStats, computeStock, computeStoreStats } from './inventory';
 import { computeStoreFinance } from './finance';
 import { computeTownStats, computeTotals } from './analytics';
 import { rarityTable } from './rarity';
@@ -11,6 +11,8 @@ export function buildModel(data) {
   const catalog = buildCatalog(collections, data.products);
   const stock = computeStock(data);
   const storeStats = computeStoreStats(data);
+  const otherProductStock = computeOtherProductStock(data);
+  const otherProductStoreStats = computeOtherProductStoreStats(data);
   const finance = computeStoreFinance(data);
   const storeById = indexBy(data.stores);
 
@@ -47,6 +49,8 @@ export function buildModel(data) {
     catalog,
     stock,
     storeStats,
+    otherProductStock,
+    otherProductStoreStats,
     finance,
     storeById,
     collectionBySerial,
@@ -57,6 +61,12 @@ export function buildModel(data) {
     townByName,
     rarity,
     openPreorderUnits,
-    totals: computeTotals({ stock, finance, printOrders: data.printOrders, expenses: data.expenses }),
+    totals: computeTotals({
+      stock,
+      finance,
+      printOrders: data.printOrders,
+      otherProductOrders: data.otherProductOrders,
+      expenses: data.expenses,
+    }),
   };
 }

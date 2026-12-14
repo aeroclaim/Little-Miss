@@ -1,6 +1,6 @@
 // Money owed by each store. Pure functions.
 //   balance = invoiced deliveries + reported sales (consignment) - return credits - payments received
-import { num, round2, round4, sumQty } from './format';
+import { num, round2, round4, sumQty } from './format.js';
 
 export function computeStoreFinance({ stores = [], deliveries = [], sales = [], returns = [], payments = [] }) {
   const fin = {};
@@ -8,7 +8,7 @@ export function computeStoreFinance({ stores = [], deliveries = [], sales = [], 
     if (!fin[id]) {
       fin[id] = {
         invoiced: 0, invoicedUnits: 0, consignmentValue: 0, consignmentUnits: 0, deliveredValue: 0, deliveredUnits: 0,
-        salesValue: 0, soldUnits: 0, credits: 0, paid: 0, paymentCount: 0, lastPayment: null,
+        invoiceNotebookValue: 0, salesValue: 0, soldUnits: 0, credits: 0, paid: 0, paymentCount: 0, lastPayment: null,
       };
     }
     return fin[id];
@@ -19,13 +19,15 @@ export function computeStoreFinance({ stores = [], deliveries = [], sales = [], 
     const x = f(d.store_id);
     const units = num(d.total_units) || sumQty(d.items);
     const value = num(d.total_value);
+    const notebookValue = d.notebook_value == null ? value : num(d.notebook_value);
     x.deliveredUnits += units;
-    x.deliveredValue += value;
+    x.deliveredValue += notebookValue;
     if (d.payment_model === 'invoice') {
       x.invoiced += value;
       x.invoicedUnits += units;
+      x.invoiceNotebookValue += notebookValue;
     } else {
-      x.consignmentValue += value;
+      x.consignmentValue += notebookValue;
       x.consignmentUnits += units;
     }
   }
@@ -45,7 +47,7 @@ export function computeStoreFinance({ stores = [], deliveries = [], sales = [], 
     x.charges = round2(x.invoiced + x.salesValue);
     x.balance = round2(x.charges - x.credits - x.paid);
     x.avgUnitPrice = x.deliveredUnits > 0 ? round4(x.deliveredValue / x.deliveredUnits) : 0;
-    x.invoiceUnitPrice = x.invoicedUnits > 0 ? round4(x.invoiced / x.invoicedUnits) : x.avgUnitPrice;
+    x.invoiceUnitPrice = x.invoicedUnits > 0 ? round4(x.invoiceNotebookValue / x.invoicedUnits) : x.avgUnitPrice;
     // Default price of a consignment sale: what the store's consignment deliveries were priced at.
     x.consignmentUnitPrice = x.consignmentUnits > 0 ? round4(x.consignmentValue / x.consignmentUnits) : x.avgUnitPrice;
   }

@@ -8,7 +8,14 @@ const DataContext = createContext(null);
 
 // Loads every table once through the data layer and derives the whole model with pure functions.
 export function DataProvider({ children }) {
-  const query = useQuery({ queryKey: QUERY_KEY, queryFn: () => dataLayer.loadAll(), staleTime: Infinity });
+  const query = useQuery({
+    queryKey: QUERY_KEY,
+    queryFn: async () => {
+      const [tables, settings] = await Promise.all([dataLayer.loadAll(), dataLayer.loadSettings()]);
+      return { ...tables, settings };
+    },
+    staleTime: Infinity,
+  });
   const data = query.data;
   const model = useMemo(() => (data ? buildModel(data) : null), [data]);
   const value = useMemo(
