@@ -469,7 +469,14 @@ ipcMain.handle('documents:ypay-link', async (event, payload) => {
     const body = await tokenResponse.json().catch(() => ({}));
     return { ok: false, network: tokenResponse.status >= 500, error: `YPAY authentication failed (${body.responseCode || tokenResponse.status}): ${body.message || 'Check credentials.'}` };
   }
-  const { access_token: token } = await tokenResponse.json();
+  let tokenBody;
+  try {
+    tokenBody = await tokenResponse.json();
+  } catch {
+    return { ok: false, network: false, error: 'YPAY authentication returned an invalid response.' };
+  }
+  const token = tokenBody.access_token;
+  if (!token) return { ok: false, network: false, error: 'YPAY authentication response did not include an access token.' };
   try {
     const response = await fetch(`${YPAY_API_BASE}document/link`, {
       method: 'POST',
