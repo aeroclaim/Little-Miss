@@ -75,3 +75,35 @@ test('sales use the FIFO supply prices and can prefer a linked delivery', () => 
   assert.equal(linked.total_value, 46);
   assert.equal(linked.items[0].unit_price, 11.5);
 });
+
+test('sales retain exact per-item delivery allocations and dates', () => {
+  const priced = priceSaleItemsByDelivery({
+    items: [{ serial_number: 12, quantity: 5 }],
+    deliveries: [
+      { id: 'old', delivery_date: '2026-01-03', reference: 'D-1' },
+      { id: 'new', delivery_date: '2026-02-04', reference: 'D-2' },
+    ],
+    remainders: {
+      old: { items: [{ serial_number: 12, quantity: 2, unit_price: 8 }] },
+      new: { items: [{ serial_number: 12, quantity: 4, unit_price: 9 }] },
+    },
+    field: 'items',
+    keyField: 'serial_number',
+  });
+  assert.deepEqual(priced.items[0].delivery_allocations.map(({ delivery_id, delivery_date, quantity }) => ({ delivery_id, delivery_date, quantity })), [
+    { delivery_id: 'old', delivery_date: '2026-01-03', quantity: 2 },
+    { delivery_id: 'new', delivery_date: '2026-02-04', quantity: 3 },
+  ]);
+});
+
+test('sales show approved quantity beyond recorded deliveries as unallocated', () => {
+  const priced = priceSaleItemsByDelivery({
+    items: [{ serial_number: 12, quantity: 3 }],
+    deliveries: [{ id: 'one', delivery_date: '2026-01-03' }],
+    remainders: { one: { items: [{ serial_number: 12, quantity: 2, unit_price: 8 }] } },
+    field: 'items',
+    keyField: 'serial_number',
+  });
+  assert.equal(priced.items[0].delivery_allocations[0].quantity, 2);
+  assert.equal(priced.items[0].unallocated_quantity, 1);
+});

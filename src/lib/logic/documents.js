@@ -31,16 +31,11 @@ export const DEFAULT_DOCUMENT_SETTINGS = {
   show_computerized_stamp: true,
   show_original_label: true,
   show_signature_line: true,
-  vat_mode: 'none',
+  vat_mode: 'included',
   vat_rate: 18,
   notes: { delivery_note: '', invoice: '', receipt: '' },
   numbering_start: { delivery_note: 100001, invoice: 300001, receipt: 800001 },
-  auto_sign: false,
-  auto_email: false,
-  docusign_integration_key: '',
-  docusign_user_id: '',
-  docusign_account_id: '',
-  docusign_environment: 'demo',
+  ypay_invoice_type: '106',
   gmail_address: '',
   email_subject: '{type} {number} - {business}',
   email_body: 'שלום,\nמצורפ/ת {type} מספר {number} בסך {total}.\nתודה,\n{business}',
@@ -175,18 +170,23 @@ export function receiptTotals(payments, withholdingTax = 0) {
   return { received, withholding, before_withholding: round2(received + withholding) };
 }
 
-// Work that still has to happen against the network (signature first, then e-mail).
+// Work that still has to happen against YPAY and the e-mail provider.
 export function documentWork(doc) {
-  const needsSignature = !!doc.sign_requested && doc.signature_status !== 'signed';
-  const needsEmail = !!doc.email_requested && doc.email_status !== 'sent';
-  return { needsSignature, needsEmail };
+  const needsYpay = !!doc.ypay_requested && doc.ypay_status === 'pending';
+  const needsPdf = doc.ypay_status === 'issued' && doc.ypay_pdf_status === 'pending';
+  const needsLink = doc.type === 'receipt' && doc.ypay_status === 'issued' && doc.ypay_pdf_status === 'saved' && doc.ypay_link_status === 'pending';
+  const needsEmail = !!doc.email_requested && doc.email_status !== 'sent'
+    && (!doc.ypay_requested || (doc.ypay_status === 'issued' && doc.ypay_pdf_status === 'saved'));
+  return { needsYpay, needsPdf, needsLink, needsEmail };
 }
 
 export function nextPendingStep(doc) {
   if (doc.status === 'cancelled') return null;
-  const { needsSignature, needsEmail } = documentWork(doc);
-  if (needsSignature && doc.signature_status !== 'failed') return 'sign';
-  if (needsSignature) return null;
+  const { needsYpay, needsPdf, needsLink, needsEmail } = documentWork(doc);
+  if (needsYpay) return 'ypay';
+  if (doc.ypay_status === 'unknown') return null;
+  if (needsPdf) return 'ypay_pdf';
+  if (needsLink) return 'ypay_link';
   if (needsEmail && doc.email_status !== 'failed') return 'email';
   return null;
 }
@@ -229,8 +229,11 @@ export function buildDraft({ type, store, sales = [], deliveries = [], otherProd
     source_delivery_ids: deliveries.map((delivery) => delivery.id),
     related_document_id: relatedInvoice?.id || '',
     related_number: relatedInvoice?.number,
-    sign_requested: canSend && !!settings.auto_sign,
-    email_requested: canSend && !!settings.auto_email && !!customer.email,
+    ypay_requested: !!canSend,
+    ypay_status: canSend ? 'pending' : 'none',
+    ypay_pdf_status: canSend ? 'pending' : 'none',
+    ypay_link_status: canSend && type === 'receipt' && relatedInvoice?.id ? 'pending' : 'none',
+    email_requested: false,
     email_to: customer.email,
   };
   if (type === 'receipt') {
@@ -250,7 +253,7 @@ export function finalizeDocument(draft, settings, documents) {
     number: nextDocumentNumber(documents, draft.type, settings),
     status: 'issued',
     snapshot,
-    signature_status: draft.sign_requested ? 'pending' : 'none',
+    signature_status: 'none',
     email_status: draft.email_requested ? 'pending' : 'none',
     last_error: '',
   };

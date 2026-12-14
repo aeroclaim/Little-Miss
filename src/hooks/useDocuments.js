@@ -43,14 +43,18 @@ export function useDocuments() {
   }
 
   const retry = (doc) => update(doc.id, {
-    ...(doc.signature_status === 'failed' ? { signature_status: 'pending' } : {}),
     ...(doc.email_status === 'failed' ? { email_status: 'pending' } : {}),
     last_error: '',
   });
 
   const requestEmail = (doc, to) => update(doc.id, { email_requested: true, email_to: to, email_status: 'pending', last_error: '' });
-  const requestSignature = (doc) => update(doc.id, { sign_requested: true, signature_status: 'pending', last_error: '' });
+  const retryYpay = (doc) => update(doc.id, {
+    ...(doc.ypay_status === 'failed' || doc.ypay_status === 'unknown' ? { ypay_status: 'pending' } : {}),
+    ...(doc.ypay_pdf_status === 'failed' ? { ypay_pdf_status: 'pending' } : {}),
+    ...(doc.ypay_link_status === 'failed' ? { ypay_link_status: 'pending' } : {}),
+    last_error: '',
+  });
   const cancel = (doc) => update(doc.id, { status: 'cancelled' });
 
-  return { settings, issue, retry, requestEmail, requestSignature, cancel };
+  return { settings, issue, retry, requestEmail, retryYpay, cancel };
 }

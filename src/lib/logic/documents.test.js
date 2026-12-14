@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  computeTotals, linesFromRecords, nextDocumentNumber, nextPendingStep, uninvoicedRecords, invoicesAwaitingReceipt,
+  buildDraft, computeTotals, DEFAULT_DOCUMENT_SETTINGS, linesFromRecords, nextDocumentNumber, nextPendingStep, uninvoicedRecords, invoicesAwaitingReceipt,
 } from './documents.js';
 import { renderDocumentHtml } from './documentHtml.js';
 
@@ -41,10 +41,24 @@ test('invoiced records and receipted invoices are excluded', () => {
   assert.equal(invoicesAwaitingReceipt([...data.documents, { type: 'receipt', related_document_id: 'i1' }]).length, 0);
 });
 
-test('signature must succeed before e-mail, and failures wait for a manual retry', () => {
-  assert.equal(nextPendingStep({ sign_requested: true, signature_status: 'pending', email_requested: true, email_status: 'pending' }), 'sign');
-  assert.equal(nextPendingStep({ sign_requested: true, signature_status: 'signed', email_requested: true, email_status: 'pending' }), 'email');
-  assert.equal(nextPendingStep({ sign_requested: true, signature_status: 'failed', email_requested: true, email_status: 'pending' }), null);
+test('YPAY issue and PDF retrieval precede any explicitly requested e-mail', () => {
+  assert.equal(nextPendingStep({ ypay_requested: true, ypay_status: 'pending', email_requested: true, email_status: 'pending' }), 'ypay');
+  assert.equal(nextPendingStep({ ypay_requested: true, ypay_status: 'issued', ypay_pdf_status: 'pending', email_requested: true, email_status: 'pending' }), 'ypay_pdf');
+  assert.equal(nextPendingStep({ ypay_requested: true, ypay_status: 'issued', ypay_pdf_status: 'saved', email_requested: true, email_status: 'pending' }), 'email');
+  assert.equal(nextPendingStep({ ypay_requested: true, ypay_status: 'unknown', email_requested: true, email_status: 'pending' }), null);
+  assert.equal(nextPendingStep({ ypay_requested: true, ypay_status: 'failed', ypay_pdf_status: 'none', email_requested: true, email_status: 'pending' }), null);
+});
+
+test('a receipt created before its YPAY invoice stays queued for invoice linking', () => {
+  const draft = buildDraft({
+    type: 'receipt',
+    store: { id: 'store-1', name: 'Store', email: 'store@example.com' },
+    settings: DEFAULT_DOCUMENT_SETTINGS,
+    relatedInvoice: { id: 'invoice-1', number: 123 },
+    today: '2026-12-14',
+    canSend: true,
+  });
+  assert.equal(draft.ypay_link_status, 'pending');
 });
 
 test('document HTML escapes user text', () => {

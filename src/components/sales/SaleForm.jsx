@@ -43,7 +43,7 @@ export default function SaleForm({ sale, defaultStoreId, onClose }) {
   const deliveryRemainders = storeId ? computeDeliverySaleRemainders({
     deliveries: data.deliveries,
     returns: data.returns,
-    sales: data.sales,
+    sales: sale ? data.sales.filter((record) => record.id !== sale.id) : data.sales,
     otherProducts: data.otherProducts,
     storeId,
   }) : {};
@@ -88,21 +88,21 @@ export default function SaleForm({ sale, defaultStoreId, onClose }) {
   }));
   const pricedItems = priceSaleItemsByDelivery({
     items,
-    deliveries: sale ? [] : storeDeliveries,
-    remainders: sale ? {} : deliveryRemainders,
+    deliveries: storeDeliveries,
+    remainders: deliveryRemainders,
     field: 'items',
     keyField: 'serial_number',
     fallbackPrices: notebookFallbackPrices,
-    preferredDeliveryId: selectedDeliveryId,
+    preferredDeliveryId: sale ? '' : selectedDeliveryId,
   });
   const pricedOtherProductItems = priceSaleItemsByDelivery({
     items: otherProductItems,
-    deliveries: sale ? [] : storeDeliveries,
-    remainders: sale ? {} : deliveryRemainders,
+    deliveries: storeDeliveries,
+    remainders: deliveryRemainders,
     field: 'other_product_items',
     keyField: 'product_id',
     fallbackPrices: productFallbackPrices,
-    preferredDeliveryId: selectedDeliveryId,
+    preferredDeliveryId: sale ? '' : selectedDeliveryId,
   });
   const notebookValue = invoice ? 0 : pricedItems.total_value;
   const otherProductValue = invoice ? 0 : pricedOtherProductItems.total_value;

@@ -69,11 +69,14 @@ export function priceSaleItemsByDelivery({
   );
   const lots = orderedDeliveries.map((delivery) => ({
     id: delivery.id,
+    delivery_date: delivery.delivery_date || '',
+    reference: delivery.reference || '',
     items: (remainders[delivery.id]?.[field] || []).map((item) => ({ ...item })),
   }));
   const pricedItems = items.map((item) => {
     let remaining = Math.max(0, num(item.quantity));
     let value = 0;
+    const delivery_allocations = [];
     const consumeFromLot = (lot) => {
       const available = lot.items.find((entry) => String(entry[keyField]) === String(item[keyField]));
       if (!available || remaining <= 0) return;
@@ -82,6 +85,15 @@ export function priceSaleItemsByDelivery({
       value += quantity * unitPrice;
       available.quantity -= quantity;
       remaining -= quantity;
+      if (quantity > 0) {
+        delivery_allocations.push({
+          delivery_id: lot.id,
+          delivery_date: lot.delivery_date,
+          reference: lot.reference,
+          quantity,
+          unit_price: unitPrice,
+        });
+      }
     };
 
     if (preferredDeliveryId) {
@@ -102,6 +114,8 @@ export function priceSaleItemsByDelivery({
       ...item,
       unit_price: num(item.quantity) > 0 ? round4(lineValue / num(item.quantity)) : 0,
       line_value: lineValue,
+      delivery_allocations,
+      unallocated_quantity: remaining,
     };
   });
   const totalUnits = pricedItems.reduce((sum, item) => sum + num(item.quantity), 0);

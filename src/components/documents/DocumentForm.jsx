@@ -17,6 +17,7 @@ import { round2, todayISO } from '@/lib/logic/format';
 import {
   buildDraft, computeTotals, DOCUMENT_TYPES, invoicesAwaitingReceipt, receiptTotals, uninvoicedRecords, VAT_MODES,
 } from '@/lib/logic/documents';
+import { buildYpayDocumentRequest } from '@/lib/logic/ypay';
 
 const VAT_LABELS = { none: ['ללא מע"מ', 'No VAT'], added: ['מע"מ נוסף למחיר', 'VAT added to prices'], included: ['מע"מ כלול במחיר', 'VAT included in prices'] };
 
@@ -59,7 +60,7 @@ export default function DocumentForm({ type, storeId: initialStoreId, deliveryId
 
   const rebuild = (nextStore, nextSelection, related) => {
     const next = makeDraft(nextStore, nextSelection, related);
-    setDraft((current) => ({ ...next, issue_date: current.issue_date, sign_requested: current.sign_requested, email_requested: next.email_to ? current.email_requested : false }));
+    setDraft((current) => ({ ...next, issue_date: current.issue_date }));
   };
   const changeStore = (id) => {
     const next = defaultSelection(id);
@@ -89,10 +90,18 @@ export default function DocumentForm({ type, storeId: initialStoreId, deliveryId
   const editPayment = (index, values) => patch({ payments: draft.payments.map((payment, i) => (i === index ? { ...payment, ...values } : payment)) });
 
   const totals = type === 'receipt' ? receiptTotals(draft.payments, draft.withholding_tax) : computeTotals(draft.lines, draft.vat_mode, draft.vat_rate);
-  const valid = !!storeId && (!draft.email_requested || !!draft.email_to) && (type === 'receipt' ? totals.received > 0 : draft.lines.length > 0 && totals.total !== 0);
+  const valid = !!storeId && !!draft.customer.email && (type === 'receipt' ? totals.received > 0 : draft.lines.length > 0 && totals.total !== 0);
   const label = DOCUMENT_TYPES[type];
 
   const submit = async () => {
+    if (isDesktop) {
+      try {
+        buildYpayDocumentRequest(draft, { invoiceType: settings.ypay_invoice_type });
+      } catch (validationError) {
+        setError(validationError.message || String(validationError));
+        return;
+      }
+    }
     setSaving(true);
     setError('');
     const result = await issue(draft, { recordPayments: type === 'receipt' && recordPayments });
@@ -185,10 +194,17 @@ export default function DocumentForm({ type, storeId: initialStoreId, deliveryId
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>{PAYMENT_METHODS.map((m) => <SelectItem key={m.value} value={m.value}>{t(m.he, m.en)}</SelectItem>)}</SelectContent>
               </Select>
-              <Input placeholder={t("פרטים (מס' צ'ק / בנק / סניף / חשבון)", 'Details (check no. / bank / branch / account)')} value={payment.details} onChange={(e) => editPayment(index, { details: e.target.value })} />
+              <Input placeholder={t("אסמכתא (מס' צ'ק / העברה / כרטיס)", 'Reference (cheque / transfer / card)')} value={payment.details} onChange={(e) => editPayment(index, { details: e.target.value })} />
               <Input type="date" value={payment.date} onChange={(e) => editPayment(index, { date: e.target.value })} />
               <Input type="number" step="0.01" dir="ltr" value={payment.amount} onChange={(e) => editPayment(index, { amount: e.target.value })} />
               <Button type="button" size="icon" variant="ghost" disabled={draft.payments.length === 1} onClick={() => patch({ payments: draft.payments.filter((_, i) => i !== index) })}><Trash2 className="h-4 w-4" /></Button>
+              {payment.method === 'check' && (
+                <div className="col-span-full grid gap-2 sm:grid-cols-3">
+                  <Input type="number" min="1" placeholder={t('קוד בנק', 'Bank ID')} value={payment.bank_id || ''} onChange={(e) => editPayment(index, { bank_id: e.target.value })} />
+                  <Input placeholder={t('סניף', 'Branch')} value={payment.bank_branch || ''} onChange={(e) => editPayment(index, { bank_branch: e.target.value })} />
+                  <Input placeholder={t('חשבון', 'Account')} value={payment.bank_account || ''} onChange={(e) => editPayment(index, { bank_account: e.target.value })} />
+                </div>
+              )}
             </div>
           ))}
           <div className="grid gap-4 sm:grid-cols-2">
@@ -239,19 +255,16 @@ export default function DocumentForm({ type, storeId: initialStoreId, deliveryId
 
       <Field label={t('הערות', 'Notes')}><Textarea rows={2} value={draft.notes} onChange={(e) => patch({ notes: e.target.value })} /></Field>
 
+      {!draft.customer.email && (
+        <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
+          {t('YPAY דורשת כתובת אימייל ללקוח. יש להוסיף אימייל בכרטיס החנות לפני הפקת המסמך.', 'YPAY requires a customer e-mail address. Add one to the store record before issuing this document.')}
+        </p>
+      )}
       {isDesktop && (
         <div className="space-y-2 rounded-lg border p-3 text-sm">
-          <label className="flex items-center gap-2">
-            <Checkbox checked={draft.sign_requested} onCheckedChange={(v) => patch({ sign_requested: v === true })} />
-            {t('חתימה דיגיטלית', 'Digitally sign')}
-          </label>
-          <label className="flex items-center gap-2">
-            <Checkbox checked={draft.email_requested} onCheckedChange={(v) => patch({ email_requested: v === true })} />
-            {t('שליחה במייל מה-Gmail שלי', 'Send by e-mail from my Gmail')}
-          </label>
-          {draft.email_requested && <Input type="email" dir="ltr" placeholder="name@example.com" value={draft.email_to} onChange={(e) => patch({ email_to: e.target.value })} />}
-          {(draft.sign_requested || draft.email_requested) && !navigator.onLine && (
-            <p className="flex items-center gap-1 text-amber-700"><WifiOff className="h-4 w-4" />{t('אין חיבור לרשת. הפעולה תמתין ותבוצע אוטומטית כשהרשת תחזור.', 'You are offline. The action will wait and run automatically when the network returns.')}</p>
+          <p>{t('המסמך הרשמי יופק וייחתם דיגיטלית דרך YPAY. שליחה ללקוח היא פעולה נפרדת מכפתור האימייל ברשימת המסמכים.', 'The official document will be issued and digitally signed by YPAY. Sending it to the customer is a separate action from the e-mail button in the document list.')}</p>
+          {!navigator.onLine && (
+            <p className="flex items-center gap-1 text-amber-700"><WifiOff className="h-4 w-4" />{t('אין חיבור לרשת. ההפקה תמתין ותבוצע אוטומטית כשהרשת תחזור.', 'You are offline. Issuance will wait and run automatically when the network returns.')}</p>
           )}
         </div>
       )}

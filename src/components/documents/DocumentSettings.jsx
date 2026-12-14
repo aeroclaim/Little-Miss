@@ -16,7 +16,7 @@ import { DOCUMENT_LOGO_SETTING, loadLogoDataUrl } from '@/lib/documentService';
 import { renderDocumentHtml } from '@/lib/logic/documentHtml';
 import { computeTotals, DOCUMENT_SETTINGS_KEY, DOCUMENT_TYPES, parseDocumentSettings, VAT_MODES } from '@/lib/logic/documents';
 
-const VAT_LABELS = { none: ['ללא מע"מ (עוסק פטור)', 'No VAT (exempt dealer)'], added: ['מע"מ נוסף למחירים', 'VAT added on top of prices'], included: ['מע"מ כלול במחירים', 'VAT included in prices'] };
+const VAT_LABELS = { none: ['ללא מע"מ', 'No VAT'], added: ['מע"מ נוסף למחירים', 'VAT added on top of prices'], included: ['מע"מ כלול במחירים', 'VAT included in prices'] };
 const SAMPLE_LINES = [
   { description: "מחברת Little Miss מס' 12", quantity: 24, unit_price: 15, line_value: 360 },
   { description: "מחברת Little Miss מס' 7", quantity: 24, unit_price: 15, line_value: 360 },
@@ -30,12 +30,18 @@ export default function DocumentSettings() {
   const [saving, setSaving] = useState(false);
   const [logo, setLogo] = useState('');
   const [secretState, setSecretState] = useState({});
-  const [apiKey, setApiKey] = useState('');
+  const [ypayClientId, setYpayClientId] = useState('');
+  const [ypayClientSecret, setYpayClientSecret] = useState('');
   const [gmailPassword, setGmailPassword] = useState('');
   const logoRef = (data.settings || []).find((setting) => setting.key === DOCUMENT_LOGO_SETTING)?.value || '';
 
   useEffect(() => { loadLogoDataUrl(data.settings).then(setLogo); }, [data.settings]);
-  useEffect(() => { if (isDesktop) window.littlemissDesktop.secretsStatus().then(setSecretState); }, []);
+  useEffect(() => {
+    if (!isDesktop) return;
+    window.littlemissDesktop.secretsStatus()
+      .then(setSecretState)
+      .catch((error) => toast({ title: error.message || String(error), variant: 'destructive' }));
+  }, []);
 
   const set = (values) => setForm((current) => ({ ...current, ...values }));
   const text = (key) => ({ value: form[key] ?? '', onChange: (event) => set({ [key]: event.target.value }) });
@@ -56,23 +62,27 @@ export default function DocumentSettings() {
   };
 
   const saveSecret = async (name, value, clear) => {
-    await window.littlemissDesktop.setSecret(name, value);
-    setSecretState(await window.littlemissDesktop.secretsStatus());
-    clear('');
-    toast({ title: t('נשמר בצורה מאובטחת', 'Saved securely') });
+    try {
+      await window.littlemissDesktop.setSecret(name, value);
+      setSecretState(await window.littlemissDesktop.secretsStatus());
+      clear('');
+      toast({ title: t('נשמר בצורה מאובטחת', 'Saved securely') });
+    } catch (error) {
+      toast({ title: error.message || String(error), variant: 'destructive' });
+    }
   };
 
   const sample = {
     type: 'invoice', number: form.numbering_start.invoice, issue_date: new Date().toISOString().slice(0, 10), vat_mode: form.vat_mode, vat_rate: form.vat_rate,
     customer: { name: 'דביר צעצועים בע"מ', business_id: '515351310', address: 'הירדן 37, בני ברק', phone: '036185348' },
-    lines: SAMPLE_LINES, ...computeTotals(SAMPLE_LINES, form.vat_mode, form.vat_rate), notes: form.notes.invoice, sign_requested: form.auto_sign,
+    lines: SAMPLE_LINES, ...computeTotals(SAMPLE_LINES, form.vat_mode, form.vat_rate), notes: form.notes.invoice,
     snapshot: form,
   };
 
   return (
     <Section
       className="mb-6" title={t('הגדרות מסמכים', 'Document settings')}
-      description={t('פרטי העסק, מע"מ, עיצוב, מספור, חתימה דיגיטלית ושליחה ב-Gmail. שינויים חלים על מסמכים חדשים בלבד.', 'Business details, VAT, layout, numbering, digital signature and Gmail. Changes apply to new documents only.')}
+      description={t('פרטי העסק, מע"מ, סוג חשבונית, עיצוב, מספור, הפקה ב-YPAY ושליחה ב-Gmail. שינויים חלים על מסמכים חדשים בלבד.', 'Business details, VAT, invoice type, layout, numbering, YPAY issuance and Gmail sending. Changes apply to new documents only.')}
       actions={<Button onClick={save} disabled={saving}>{saving ? t('שומרת...', 'Saving...') : t('שמירת הגדרות מסמכים', 'Save document settings')}</Button>}
     >
       <div className="grid gap-6 xl:grid-cols-[1fr_420px]">
@@ -87,13 +97,22 @@ export default function DocumentSettings() {
           </div>
 
           <div className="grid gap-4 sm:grid-cols-3">
-            <Field label={t('מע"מ', 'VAT')} className="sm:col-span-2">
+            <Field label={t('מע"מ', 'VAT')}>
               <Select value={form.vat_mode} onValueChange={(vat_mode) => set({ vat_mode })}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>{VAT_MODES.map((mode) => <SelectItem key={mode} value={mode}>{t(...VAT_LABELS[mode])}</SelectItem>)}</SelectContent>
               </Select>
             </Field>
-            <Field label={t('אחוז מע"מ', 'VAT rate %')}><Input type="number" min="0" step="0.5" dir="ltr" disabled={form.vat_mode === 'none'} value={form.vat_rate} onChange={(e) => set({ vat_rate: e.target.value })} /></Field>
+            <Field label={t('אחוז מע"מ', 'VAT rate %')} hint={t('יש להגדיר ב-YPAY אותו אחוז מע"מ; YPAY מחשבת את המע"מ במסמך הרשמי.', 'Set the same VAT rate in YPAY; YPAY calculates the VAT on its official document.')}><Input type="number" min="0" step="0.5" dir="ltr" disabled={form.vat_mode === 'none'} value={form.vat_rate} onChange={(e) => set({ vat_rate: e.target.value })} /></Field>
+            <Field label={t('סוג חשבונית ב-YPAY', 'YPAY invoice type')}>
+              <Select value={String(form.ypay_invoice_type)} onValueChange={(ypay_invoice_type) => set({ ypay_invoice_type })}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="106">{t('חשבונית מס (106)', 'Tax invoice (106)')}</SelectItem>
+                  <SelectItem value="104">{t('חשבונית עסקה (104)', 'Transaction invoice (104)')}</SelectItem>
+                </SelectContent>
+              </Select>
+            </Field>
           </div>
 
           <div className="space-y-3">
@@ -166,25 +185,20 @@ export default function DocumentSettings() {
 
           {isDesktop ? (
             <div className="space-y-3">
-              <h3 className="text-sm font-semibold">{t('חתימה דיגיטלית ושליחה', 'Digital signature and e-mail')}</h3>
-              <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
-                <label className="flex items-center gap-2"><Checkbox checked={form.auto_sign} onCheckedChange={(v) => set({ auto_sign: v === true })} />{t('חתימה דיגיטלית כברירת מחדל', 'Sign digitally by default')}</label>
-                <label className="flex items-center gap-2"><Checkbox checked={form.auto_email} onCheckedChange={(v) => set({ auto_email: v === true })} />{t('שליחה במייל כברירת מחדל', 'Send by e-mail by default')}</label>
-              </div>
+              <h3 className="text-sm font-semibold">{t('YPAY ושליחה ב-Gmail', 'YPAY and Gmail')}</h3>
+              <p className="text-sm text-muted-foreground">{t('המסמכים הרשמיים מופקים ונחתמים ב-YPAY. הסביבה נקבעת לפי מפתחות ה-API: השתמשו במפתחות Sandbox לבדיקה. פרטי העסק והעיצוב של ה-PDF הרשמי מוגדרים בחשבון YPAY; הגדרות העיצוב המקומיות מיועדות לתצוגה המקדימה. המייל נשלח בנפרד ובאופן ידני מ-Gmail עם PDF מצורף.', 'Official documents are issued and digitally signed by YPAY. The API keys determine the environment; use sandbox credentials for testing. Business identity and official PDF layout come from your YPAY account; local styling applies to the app preview. Gmail sending remains a separate manual action with the PDF attached.')}</p>
+              <p className="text-sm text-muted-foreground">{t('ביטול מסמך רשמי שכבר הופק יש לבצע בחשבון YPAY. ביטול באפליקציה חל רק על מסמך מקומי שלא הופק.', 'Cancel official documents in your YPAY account. The app’s cancel action only applies to local documents that were not issued.')}</p>
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field label={t('DocuSign - Integration Key', 'DocuSign Integration Key')}><Input dir="ltr" {...text('docusign_integration_key')} /></Field>
-                <Field label={t('DocuSign - API User ID', 'DocuSign API User ID')}><Input dir="ltr" {...text('docusign_user_id')} /></Field>
-                <Field label={t('DocuSign - API Account ID', 'DocuSign API Account ID')}><Input dir="ltr" {...text('docusign_account_id')} /></Field>
-                <Field label={t('סביבת DocuSign', 'DocuSign environment')}>
-                  <select className="h-9 w-full rounded-md border bg-transparent px-2 text-sm" value={form.docusign_environment} onChange={(e) => set({ docusign_environment: e.target.value })}>
-                    <option value="demo">Demo</option>
-                    <option value="production">Production</option>
-                  </select>
-                </Field>
-                <Field label={t('מפתח פרטי RSA של DocuSign (PEM)', 'DocuSign RSA private key (PEM)')} hint={secretState.docusign_private_key ? t('מפתח שמור. הדבקת מפתח חדש תחליף אותו.', 'A key is saved. Pasting a new one replaces it.') : undefined}>
+                <Field label={t('מזהה לקוח YPAY (client_id)', 'YPAY client ID')} hint={secretState.ypay_client_id ? t('מזהה שמור. הזנת ערך חדש תחליף אותו.', 'An ID is saved. Entering a new one replaces it.') : undefined}>
                   <div className="flex gap-2">
-                    <Textarea rows={3} dir="ltr" placeholder="-----BEGIN RSA PRIVATE KEY-----" value={apiKey} onChange={(e) => setApiKey(e.target.value)} />
-                    <Button type="button" variant="outline" disabled={!apiKey} onClick={() => saveSecret('docusign_private_key', apiKey.replace(/\r/g, ''), setApiKey)}>{t('שמירה', 'Save')}</Button>
+                    <Input type="password" dir="ltr" value={ypayClientId} onChange={(e) => setYpayClientId(e.target.value)} />
+                    <Button type="button" variant="outline" disabled={!ypayClientId} onClick={() => saveSecret('ypay_client_id', ypayClientId, setYpayClientId)}>{t('שמירה', 'Save')}</Button>
+                  </div>
+                </Field>
+                <Field label={t('סוד לקוח YPAY (client_secret)', 'YPAY client secret')} hint={secretState.ypay_client_secret ? t('סוד שמור. הזנת ערך חדש תחליף אותו.', 'A secret is saved. Entering a new one replaces it.') : undefined}>
+                  <div className="flex gap-2">
+                    <Input type="password" dir="ltr" value={ypayClientSecret} onChange={(e) => setYpayClientSecret(e.target.value)} />
+                    <Button type="button" variant="outline" disabled={!ypayClientSecret} onClick={() => saveSecret('ypay_client_secret', ypayClientSecret, setYpayClientSecret)}>{t('שמירה', 'Save')}</Button>
                   </div>
                 </Field>
                 <Field label={t('כתובת Gmail לשליחה', 'Sending Gmail address')}><Input type="email" dir="ltr" {...text('gmail_address')} /></Field>
@@ -199,7 +213,7 @@ export default function DocumentSettings() {
               </div>
             </div>
           ) : (
-            <p className="text-sm text-muted-foreground">{t('חתימה דיגיטלית ושליחת מייל זמינות באפליקציית שולחן העבודה.', 'Digital signature and e-mail are available in the desktop app.')}</p>
+            <p className="text-sm text-muted-foreground">{t('הפקת מסמכים ב-YPAY ושליחה ב-Gmail זמינות באפליקציית שולחן העבודה.', 'YPAY document issuance and Gmail sending are available in the desktop app.')}</p>
           )}
         </div>
 

@@ -1,16 +1,18 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { useLang } from '@/lib/lang';
 import { cn } from '@/lib/utils';
 import { updateUnsavedChange } from '@/lib/unsavedChanges';
+import ConfirmDialog from '@/components/shared/ConfirmDialog';
 
 // Shared shell for every create / edit form. Mount it only while it should be open.
 export default function FormDialog({ title, description, onClose, onSubmit, saving, error, submitLabel, wide, canSubmit = true, children }) {
   const { t, lang } = useLang();
   const dialogId = useRef(Symbol('form-dialog'));
   const dirty = useRef(false);
+  const [discardOpen, setDiscardOpen] = useState(false);
   useEffect(() => () => updateUnsavedChange(dialogId.current, false), []);
 
   const markDirty = (event) => {
@@ -22,14 +24,18 @@ export default function FormDialog({ title, description, onClose, onSubmit, savi
   const requestClose = () => {
     if (saving) return;
     if (dirty.current) {
-      const discard = window.confirm(t(
-        'יש שינויים שלא נשמרו. לצאת בלי לשמור?',
-        'You have unsaved changes. Leave without saving?'
-      ));
-      if (!discard) return;
+      setDiscardOpen(true);
+      return;
+    }
+    onClose();
+  };
+  const discardChanges = () => {
+    if (saving) return;
+    if (dirty.current) {
       dirty.current = false;
       updateUnsavedChange(dialogId.current, false);
     }
+    setDiscardOpen(false);
     onClose();
   };
 
@@ -70,6 +76,16 @@ export default function FormDialog({ title, description, onClose, onSubmit, savi
           </Button>
         </div>
       </DialogContent>
+      {discardOpen && (
+        <ConfirmDialog
+          title={t('לצאת בלי לשמור?', 'Discard unsaved changes?')}
+          text={t('יש שינויים שלא נשמרו. האם לצאת בלי לשמור?', 'You have unsaved changes. Leave without saving?')}
+          confirmLabel={t('יציאה ללא שמירה', 'Discard changes')}
+          busy={saving}
+          onConfirm={discardChanges}
+          onClose={() => setDiscardOpen(false)}
+        />
+      )}
     </Dialog>
   );
 }

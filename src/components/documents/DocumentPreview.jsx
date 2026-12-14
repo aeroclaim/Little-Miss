@@ -7,18 +7,38 @@ import { useLang } from '@/lib/lang';
 import { isDesktop } from '@/lib/runtime';
 import { buildDocumentHtml, printDocument, savePdf } from '@/lib/documentService';
 import { documentTitle } from '@/lib/logic/documentHtml';
+import { dataLayer } from '@/data/dataLayer';
 
 export default function DocumentPreview({ doc, onClose }) {
   const { t } = useLang();
   const { data } = useAppData();
   const [html, setHtml] = useState('');
+  const [officialPdf, setOfficialPdf] = useState('');
   const [message, setMessage] = useState('');
 
   useEffect(() => {
     let active = true;
-    buildDocumentHtml(doc, data.settings).then((value) => { if (active) setHtml(value); });
-    return () => { active = false; };
-  }, [doc, data.settings]);
+    let pdfUrl = '';
+    setOfficialPdf('');
+    Promise.all([
+      buildDocumentHtml(doc, data.settings),
+      doc.signed_file ? dataLayer.resolveFileUrl(doc.signed_file) : Promise.resolve(''),
+    ]).then(([value, url]) => {
+      if (!active) {
+        if (url) URL.revokeObjectURL(url);
+        return;
+      }
+      setHtml(value);
+      pdfUrl = url;
+      setOfficialPdf(url);
+    }).catch((error) => {
+      if (active) setMessage(error.message || t('טעינת המסמך נכשלה', 'Could not load document'));
+    });
+    return () => {
+      active = false;
+      if (pdfUrl) URL.revokeObjectURL(pdfUrl);
+    };
+  }, [doc, data.settings, t]);
 
   const run = async (action) => {
     const result = await action(doc, data.settings);
@@ -32,7 +52,7 @@ export default function DocumentPreview({ doc, onClose }) {
           <DialogTitle>{documentTitle(doc)}</DialogTitle>
           <DialogDescription className="sr-only">{documentTitle(doc)}</DialogDescription>
         </DialogHeader>
-        <iframe title={documentTitle(doc)} sandbox="" srcDoc={html} className="w-full flex-1 rounded-lg border bg-white" />
+        <iframe title={documentTitle(doc)} {...(officialPdf ? { src: officialPdf } : { sandbox: '', srcDoc: html })} className="w-full flex-1 rounded-lg border bg-white" />
         {message && <p className="text-sm text-destructive">{message}</p>}
         {isDesktop && (
           <div className="flex justify-end gap-2">

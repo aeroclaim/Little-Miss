@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import Field from '@/components/shared/Field';
 import SerialBadge from '@/components/shared/SerialBadge';
 import ViolationAlert from '@/components/shared/ViolationAlert';
+import ConfirmDialog from '@/components/shared/ConfirmDialog';
 import { useAppData } from '@/hooks/useAppData';
 import { useActions } from '@/hooks/useActions';
 import { useLang } from '@/lib/lang';
@@ -30,6 +31,7 @@ export default function TownAssignmentMatrixDialog({ onClose }) {
   const [preview, setPreview] = useState(null);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState(null);
+  const [discardOpen, setDiscardOpen] = useState(false);
   const dialogId = useRef(Symbol('town-assignment-matrix'));
   const dirty = useRef(false);
   useEffect(() => () => updateUnsavedChange(dialogId.current, false), []);
@@ -41,12 +43,17 @@ export default function TownAssignmentMatrixDialog({ onClose }) {
   };
   const requestClose = () => {
     if (saving) return;
-    if (dirty.current && !window.confirm(t(
-      'יש שינויים שלא נשמרו. לצאת בלי לשמור?',
-      'You have unsaved changes. Leave without saving?'
-    ))) return;
+    if (dirty.current) {
+      setDiscardOpen(true);
+      return;
+    }
+    onClose();
+  };
+  const discardChanges = () => {
+    if (saving) return;
     dirty.current = false;
     updateUnsavedChange(dialogId.current, false);
+    setDiscardOpen(false);
     onClose();
   };
 
@@ -288,6 +295,16 @@ export default function TownAssignmentMatrixDialog({ onClose }) {
           </div>
         </div>
       </DialogContent>
+      {discardOpen && (
+        <ConfirmDialog
+          title={t('לצאת בלי לשמור?', 'Discard unsaved changes?')}
+          text={t('יש שינויים שלא נשמרו. האם לצאת בלי לשמור?', 'You have unsaved changes. Leave without saving?')}
+          confirmLabel={t('יציאה ללא שמירה', 'Discard changes')}
+          busy={saving}
+          onConfirm={discardChanges}
+          onClose={() => setDiscardOpen(false)}
+        />
+      )}
     </Dialog>
   );
 }

@@ -41,6 +41,8 @@ Quantity-entry grids display the stock limit as a labeled badge separate from th
 
 In a new sales report, select a delivery to load its remaining quantities, adjust them to the items and amounts actually sold, then save. This supports partial sales of a delivery, including a single item from a package. Earlier sales and returns without a delivery link are attributed to the oldest deliveries first; saved delivery-based reports retain their delivery link so remaining quantities stay accurate.
 
+The sales reports list shows each sold item, its sold quantity, and the quantities attributed to each source delivery with that delivery's date. New reports save a per-item delivery allocation using the actual prices and remaining quantities; historical reports without recorded delivery allocations are clearly marked as not recorded.
+
 Delivery selection keeps every ready package available, including packages assigned to another town; same-town packages are ranked first for recommendations. Supply values are calculated from notebook quantities at the shared notebook price, plus each other product's quantity at its own price, not package-size tiers.
 
 Notebook collections can use numeric identifiers or single-letter identifiers, so lettered collections such as Joker (A–P) participate in catalog, stock, packaging, and store workflows.
@@ -114,8 +116,11 @@ Support: [https://app.base44.com/support](https://app.base44.com/support)
 
 ## Documents (delivery notes, invoices, receipts)
 
-Open **Documents** in the app. Configure business details, logo, VAT (none / added / included), notes and layout in Settings.
-- Digital signature (DocuSign, JWT Grant): enter the Integration Key, API User ID, API Account ID and the RSA private key (PEM) in Settings (desktop only). Grant consent once via the link shown in the error message on first use. Signing opens an embedded DocuSign window where you sign; the signed PDF is stored on the document. Sending by e-mail is a separate, manual action.
+Open **Documents** in the app. Configure business details, logo, VAT (none / added / included), notes and layout in Settings. Local styling applies to the app preview; the YPAY account controls business identity and layout on official PDFs.
+- YPAY: enter the YPAY `client_id` and `client_secret` in Settings (desktop only). Use YPAY sandbox credentials first; YPAY determines the environment from the credentials. Documents are created digitally signed through the YPAY v2 API. Tax invoice (106) or transaction invoice (104) is configurable in app settings; the products and per-store prices come from the app. YPAY assigns the official document number. A returned PDF is stored locally, and linked receipts are linked to their source invoice in YPAY. YPAY account settings control the official document's business identity and layout; local styling is for the in-app preview.
+- Gmail: sending is a separate manual action from the Documents list. Messages go through Gmail SMTP with an app password and attach the YPAY PDF, so they appear in Gmail Sent.
+- Offline safety: pending requests are resumed when online. If a YPAY create request loses its response, the app marks it for account verification instead of automatically retrying and risking a duplicate official document. Check YPAY before explicitly confirming a retry.
+- Cancel official YPAY documents in your YPAY account; the app's cancel action only cancels local documents that were not issued.
+- YPAY API documentation: [v2 API PDF](https://ypay.co.il/assets/files/api/ypay_api_documentation.pdf). The API documentation does not describe submitting withholding tax on receipts; the app blocks non-zero withholding until YPAY confirms the supported field.
 - Gmail: use your address and a Google App Password (2-step verification required).
-- Offline: signing and e-mail stay pending and retry automatically when the network returns.
-- Secrets are encrypted in the Electron main process and never stored in app data.
+- YPAY and Gmail secrets are encrypted with Electron `safeStorage` in the desktop app's user-data folder; saving is refused if secure storage is unavailable.

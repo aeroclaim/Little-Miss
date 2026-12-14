@@ -253,21 +253,31 @@ export function computeDeliverySaleRemainders({ deliveries = [], returns = [], s
 
   for (const sale of sales) {
     if (sale.store_id !== storeId) continue;
-    const notebooks = itemsToMap(sale.items);
-    const products = productItemsToMap(sale.other_product_items);
     const hasSource = notebookLots.some((lot) => String(lot.id) === String(sale.source_delivery_id)) ||
       productLots.some((lot) => String(lot.id) === String(sale.source_delivery_id));
-    if (hasSource) {
-      for (const [serial, quantity] of Object.entries(notebooks)) {
-        consumeQuantity(notebookLots, serial, Math.max(0, Math.floor(num(quantity))), sale.source_delivery_id);
+    const consumeSaleItems = (lots, items, keyField, remainder) => {
+      for (const item of items || []) {
+        const key = String(item[keyField]);
+        const quantity = Math.max(0, Math.floor(num(item.quantity)));
+        const allocations = item.delivery_allocations || [];
+        if (allocations.length) {
+          let allocated = 0;
+          for (const allocation of allocations) {
+            const amount = Math.min(quantity - allocated, Math.max(0, Math.floor(num(allocation.quantity))));
+            if (!amount) continue;
+            consumeQuantity(lots, key, amount, allocation.delivery_id);
+            allocated += amount;
+          }
+          if (quantity > allocated) addQuantities(remainder, { [key]: quantity - allocated });
+        } else if (hasSource) {
+          consumeQuantity(lots, key, quantity, sale.source_delivery_id);
+        } else {
+          addQuantities(remainder, { [key]: quantity });
+        }
       }
-      for (const [productId, quantity] of Object.entries(products)) {
-        consumeQuantity(productLots, productId, Math.max(0, Math.floor(num(quantity))), sale.source_delivery_id);
-      }
-    } else {
-      addQuantities(notebookRemainders, notebooks);
-      addQuantities(productRemainders, products);
-    }
+    };
+    consumeSaleItems(notebookLots, sale.items, 'serial_number', notebookRemainders);
+    consumeSaleItems(productLots, sale.other_product_items, 'product_id', productRemainders);
   }
 
   for (const ret of returns) {

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Eye, FilePlus2, FileText, Mail, PenLine, RefreshCw, WifiOff, XCircle, Zap } from 'lucide-react';
+import { AlertTriangle, Eye, FilePlus2, FileText, Mail, RefreshCw, WifiOff, XCircle, Zap } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/use-toast';
 import { useAppData } from '@/hooks/useAppData';
@@ -31,10 +31,11 @@ const Pill = ({ tone, children, title }) => <span title={title} className={`inli
 export default function Documents() {
   const { t, money, date } = useLang();
   const { data, model } = useAppData();
-  const { settings, issue, retry, requestEmail, requestSignature, cancel } = useDocuments();
+  const { settings, issue, retry, requestEmail, retryYpay, cancel } = useDocuments();
   const [form, setForm] = useState(null);
   const [preview, setPreview] = useState(null);
   const [cancelTarget, setCancelTarget] = useState(null);
+  const [ambiguousTarget, setAmbiguousTarget] = useState(null);
   const [query, setQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState('all');
   const [busy, setBusy] = useState('');
@@ -48,11 +49,12 @@ export default function Documents() {
   if (!model) return <LoadingBlock />;
 
   const storeOf = (id) => model.storeById[id];
-  const pending = documents.filter((doc) => doc.status !== 'cancelled' && (doc.signature_status === 'pending' || doc.email_status === 'pending'));
-  const failed = documents.filter((doc) => doc.signature_status === 'failed' || doc.email_status === 'failed');
+  const pending = documents.filter((doc) => doc.status !== 'cancelled' &&
+    (doc.ypay_status === 'pending' || doc.ypay_pdf_status === 'pending' || doc.ypay_link_status === 'pending' || doc.email_status === 'pending'));
+  const failed = documents.filter((doc) => doc.ypay_status === 'failed' || doc.ypay_status === 'unknown' || doc.ypay_pdf_status === 'failed' || doc.ypay_link_status === 'failed' || doc.email_status === 'failed');
 
   const done = (result, doc) => {
-    if (result.ok) toast({ title: t(`${DOCUMENT_TYPES[doc.type].he} ${result.record.number} הופקה`, `${DOCUMENT_TYPES[doc.type].en} ${result.record.number} issued`) });
+    if (result.ok) toast({ title: t(`${DOCUMENT_TYPES[doc.type].he} נשמרה ונשלחה להפקה ב-YPAY`, `${DOCUMENT_TYPES[doc.type].en} queued for YPAY issuance`) });
     else toast({ title: result.message, variant: 'destructive' });
   };
   const quick = async (key, draftArgs) => {
@@ -71,17 +73,19 @@ export default function Documents() {
     if (doc.status === 'cancelled') return <Pill tone="mute">{t('בוטל', 'Cancelled')}</Pill>;
     return (
       <div className="flex flex-wrap gap-1">
-        {doc.sign_requested && (
-          <Pill tone={{ signed: 'ok', pending: 'wait', failed: 'bad' }[doc.signature_status] || 'mute'} title={doc.last_error}>
-            {{ signed: t('חתום', 'Signed'), pending: t('חתימה ממתינה', 'Signature pending'), failed: t('החתימה נכשלה', 'Signature failed') }[doc.signature_status]}
+        {doc.ypay_requested && (
+          <Pill tone={{ issued: 'ok', pending: 'wait', failed: 'bad', unknown: 'bad' }[doc.ypay_status] || 'mute'} title={doc.last_error}>
+            {{ issued: t('הופק ב-YPAY', 'Issued by YPAY'), pending: t('ממתין ל-YPAY', 'Waiting for YPAY'), failed: t('הפקת YPAY נכשלה', 'YPAY issue failed'), unknown: t('יש לבדוק ב-YPAY', 'Check YPAY before retry') }[doc.ypay_status]}
           </Pill>
         )}
+        {doc.ypay_pdf_status === 'pending' && <Pill tone="wait">{t('מוריד PDF', 'Downloading PDF')}</Pill>}
+        {doc.ypay_link_status === 'failed' && <Pill tone="bad" title={doc.last_error}>{t('קישור קבלה נכשל', 'Receipt link failed')}</Pill>}
         {doc.email_requested && (
           <Pill tone={{ sent: 'ok', pending: 'wait', failed: 'bad' }[doc.email_status] || 'mute'} title={doc.last_error}>
             {{ sent: t('נשלח', 'Sent'), pending: t('שליחה ממתינה', 'Send pending'), failed: t('השליחה נכשלה', 'Send failed') }[doc.email_status]}
           </Pill>
         )}
-        {!doc.sign_requested && !doc.email_requested && <span className="text-muted-foreground">—</span>}
+        {!doc.ypay_requested && !doc.email_requested && <span className="text-muted-foreground">—</span>}
       </div>
     );
   };
@@ -104,16 +108,19 @@ export default function Documents() {
           {iconButton(t('תצוגה', 'View'), Eye, () => setPreview(doc))}
           {doc.type === 'invoice' && doc.status !== 'cancelled' && unreceipted.some((inv) => inv.id === doc.id)
             && iconButton(t('הפקת קבלה', 'Create receipt'), FileText, () => setForm({ type: 'receipt', invoiceId: doc.id }), 'text-emerald-700')}
-          {isDesktop && doc.status !== 'cancelled' && !doc.sign_requested && iconButton(t('חתימה דיגיטלית', 'Sign digitally'), PenLine, () => requestSignature(doc))}
-          {isDesktop && doc.status !== 'cancelled' && doc.email_status !== 'pending' && iconButton(
+          {isDesktop && doc.status !== 'cancelled' && doc.ypay_status === 'failed' && iconButton(t('ניסיון הפקה חוזר ב-YPAY', 'Retry YPAY issue'), RefreshCw, () => retryYpay(doc), 'text-amber-700')}
+          {isDesktop && doc.status !== 'cancelled' && doc.ypay_status === 'unknown' && iconButton(t('בדיקה ואישור ניסיון חוזר', 'Check and confirm YPAY retry'), AlertTriangle, () => setAmbiguousTarget(doc), 'text-rose-700')}
+          {isDesktop && doc.status !== 'cancelled' && doc.ypay_pdf_status === 'failed' && iconButton(t('ניסיון הורדת PDF חוזר', 'Retry PDF download'), RefreshCw, () => retryYpay(doc), 'text-amber-700')}
+          {isDesktop && doc.status !== 'cancelled' && doc.ypay_link_status === 'failed' && iconButton(t('ניסיון קישור קבלה חוזר', 'Retry receipt link'), RefreshCw, () => retryYpay(doc), 'text-amber-700')}
+          {isDesktop && doc.status !== 'cancelled' && doc.ypay_pdf_status === 'saved' && doc.email_status !== 'pending' && iconButton(
             doc.email_status === 'sent' ? t('שליחה חוזרת', 'Send again') : t('שליחה במייל', 'Send by e-mail'), Mail,
             () => {
               const to = doc.email_to || storeOf(doc.store_id)?.email || window.prompt(t('כתובת מייל של הנמען:', 'Recipient e-mail address:'), '');
               if (to) requestEmail(doc, to);
             }
           )}
-          {(doc.signature_status === 'failed' || doc.email_status === 'failed') && iconButton(t('ניסיון חוזר', 'Retry'), RefreshCw, () => retry(doc), 'text-amber-700')}
-          {doc.status !== 'cancelled' && iconButton(t('ביטול מסמך', 'Cancel document'), XCircle, () => setCancelTarget(doc), 'text-destructive')}
+          {doc.email_status === 'failed' && iconButton(t('ניסיון מייל חוזר', 'Retry e-mail'), RefreshCw, () => retry(doc), 'text-amber-700')}
+          {doc.status !== 'cancelled' && ['none', 'failed'].includes(doc.ypay_status) && iconButton(t('ביטול מסמך מקומי', 'Cancel local document'), XCircle, () => setCancelTarget(doc), 'text-destructive')}
         </div>
       ),
     },
@@ -123,7 +130,7 @@ export default function Documents() {
     <>
       <PageHeader
         title={t('מסמכים', 'Documents')}
-        subtitle={t('תעודות משלוח, חשבוניות וקבלות — עם חתימה דיגיטלית ושליחה במייל.', 'Delivery notes, invoices and receipts, with digital signature and e-mail.')}
+        subtitle={t('תעודות משלוח, חשבוניות וקבלות רשמיות המופקות ונחתמות ב-YPAY; שליחה ללקוח נעשית בנפרד דרך Gmail.', 'Official delivery notes, invoices and receipts issued and digitally signed by YPAY; send them separately via Gmail.')}
         actions={['delivery_note', 'invoice', 'receipt'].map((type) => (
           <Button key={type} variant={type === 'invoice' ? 'default' : 'outline'} onClick={() => setForm({ type })}>
             <FilePlus2 className="h-4 w-4" />{t(DOCUMENT_TYPES[type].he, DOCUMENT_TYPES[type].en)}
@@ -135,8 +142,8 @@ export default function Documents() {
         <div className="mb-6 flex flex-wrap items-center gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
           <WifiOff className="h-4 w-4" />
           <span>
-            {pending.length > 0 && t(`${pending.length} מסמכים ממתינים לחתימה/שליחה — יטופלו אוטומטית כשתהיה רשת. `, `${pending.length} documents are waiting to be signed/sent and will be handled automatically when the network is available. `)}
-            {failed.length > 0 && t(`${failed.length} נכשלו וממתינים לניסיון חוזר ידני.`, `${failed.length} failed and need a manual retry.`)}
+            {pending.length > 0 && t(`${pending.length} מסמכים ממתינים להפקה ב-YPAY/הורדת PDF/שליחה — יטופלו אוטומטית כשתהיה רשת. `, `${pending.length} documents are waiting for YPAY issuance, PDF download or e-mail and will resume when online. `)}
+            {failed.length > 0 && t(`${failed.length} נכשלו או דורשים בדיקה וניסיון חוזר ידני.`, `${failed.length} failed or need checking and a manual retry.`)}
           </span>
           <Button size="sm" variant="outline" onClick={requestDocumentSync}><RefreshCw className="h-4 w-4" />{t('נסה עכשיו', 'Try now')}</Button>
         </div>
@@ -223,6 +230,18 @@ export default function Documents() {
           confirmLabel={t('ביטול מסמך', 'Cancel document')}
           onClose={() => setCancelTarget(null)}
           onConfirm={async () => { await cancel(cancelTarget); setCancelTarget(null); }}
+        />
+      )}
+      {ambiguousTarget && (
+        <ConfirmDialog
+          title={t('האם לבדוק לפני ניסיון חוזר?', 'Check YPAY before retrying?')}
+          text={t(
+            `לא התקבלה תשובה מ-YPAY לאחר שליחת הבקשה למסמך ${ambiguousTarget.number}. ייתכן שהמסמך כבר הופק. בדקו תחילה בחשבון YPAY. אם המסמך לא קיים שם, אפשר לאשר ניסיון חוזר שעלול ליצור מסמך כפול.`,
+            `YPAY did not return a response after the request for document ${ambiguousTarget.number}. It may already have been issued. Check your YPAY account first. Retry only if it is not there; otherwise this could create a duplicate official document.`
+          )}
+          confirmLabel={t('בדקתי — נסה שוב', 'Checked — retry')}
+          onClose={() => setAmbiguousTarget(null)}
+          onConfirm={async () => { await retryYpay(ambiguousTarget); setAmbiguousTarget(null); }}
         />
       )}
     </>

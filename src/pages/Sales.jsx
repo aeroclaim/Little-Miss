@@ -35,8 +35,17 @@ export default function Sales() {
   const columns = [
     { key: 'date', header: t('תאריך', 'Date'), sort: (s) => s.sale_date, firstSort: 'desc', cell: (s) => date(s.sale_date) },
     { key: 'store', header: t('חנות', 'Store'), sort: (s) => model.storeById[s.store_id]?.name || '', cell: (s) => <StoreName store={model.storeById[s.store_id]} /> },
+    {
+      key: 'delivery', header: t('אספקה שנבחרה בדיווח', 'Delivery selected in report'),
+      cell: (sale) => {
+        const delivery = (data.deliveries || []).find((item) => item.id === sale.source_delivery_id && item.store_id === sale.store_id);
+        if (!sale.source_delivery_id) return t('לא תועדה אספקת מקור', 'Source delivery not recorded');
+        if (!delivery) return t('אספקת המקור אינה זמינה', 'Source delivery unavailable');
+        return <span>{delivery.reference ? `${delivery.reference} · ` : ''}{delivery.delivery_date ? date(delivery.delivery_date) : t('תאריך לא ידוע', 'Date unknown')}</span>;
+      },
+    },
     { key: 'units', header: t('כל היחידות', 'Total units'), sort: (s) => Number(s.total_units || 0) + productItemsTotal(s.other_product_items), cell: (s) => num(Number(s.total_units || 0) + productItemsTotal(s.other_product_items)) },
-    { key: 'items', header: t('פריטים שנמכרו', 'Items sold'), cell: (sale) => <TransactionItems record={sale} products={data.otherProducts} /> },
+    { key: 'items', header: t('פריטים שנמכרו · אספקה וכמות', 'Items sold · delivery and quantity'), cell: (sale) => <TransactionItems record={sale} products={data.otherProducts} deliveries={data.deliveries} showDeliveryAllocations /> },
     { key: 'price', header: t('מחיר ממוצע למחברת', 'Avg. notebook price'), cell: (s) => money(s.unit_price) },
     { key: 'value', header: t('סכום לתשלום', 'Amount due'), sort: (s) => s.total_value, cell: (s) => money(s.total_value) },
     { key: 'actions', header: '', align: 'end', cell: (s) => <RowActions onEdit={() => setForm(s)} onDelete={() => del.ask(s)} /> },

@@ -35,6 +35,29 @@ test('ready print quantities are clamped to valid whole copies', () => {
   assert.equal(printOrderReadyQuantity({ quantity: 12, ready_quantity: 4.8 }), 4);
 });
 
+test('delivery-attributed sales reduce the exact delivery lots recorded on each item', () => {
+  const remaining = computeDeliverySaleRemainders({
+    storeId: 'store',
+    deliveries: [
+      { id: 'old', store_id: 'store', delivery_date: '2026-01-03', items: [{ serial_number: 12, quantity: 5 }] },
+      { id: 'new', store_id: 'store', delivery_date: '2026-02-04', items: [{ serial_number: 12, quantity: 5 }] },
+    ],
+    sales: [{
+      store_id: 'store',
+      items: [{
+        serial_number: 12,
+        quantity: 5,
+        delivery_allocations: [
+          { delivery_id: 'old', quantity: 2 },
+          { delivery_id: 'new', quantity: 3 },
+        ],
+      }],
+    }],
+  });
+  assert.deepEqual(remaining.old.items, [{ serial_number: 12, quantity: 3, unit_price: 0 }]);
+  assert.deepEqual(remaining.new.items, [{ serial_number: 12, quantity: 2, unit_price: 0 }]);
+});
+
 test('quick readiness adds new copies to the amount already ready', () => {
   assert.equal(addPrintOrderReadyQuantity({ quantity: 100 }, 40, 20), 60);
   assert.equal(addPrintOrderReadyQuantity({ quantity: 50 }, 40, 20), 50);

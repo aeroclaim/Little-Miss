@@ -5,6 +5,7 @@ import { QUERY_KEY } from '@/hooks/useAppData';
 import { isDesktop } from '@/lib/runtime';
 import { renderDocumentHtml } from '@/lib/logic/documentHtml';
 import { applyTemplate, DOCUMENT_TYPES, nextPendingStep, parseDocumentSettings } from '@/lib/logic/documents';
+import { buildYpayDocumentRequest } from '@/lib/logic/ypay';
 
 export const DOCUMENT_LOGO_SETTING = 'document_logo';
 export const DOCUMENT_SYNC_EVENT = 'littlemiss:documents-sync';
@@ -69,8 +70,8 @@ export async function printDocument(doc, appSettings) {
 const OFFLINE_NOTE = 'ממתין לחיבור לרשת';
 let syncRunning = false;
 
-// Runs every outstanding signature / e-mail step. Network failures leave the step pending so
-// it is retried automatically when the connection returns; other failures wait for a manual retry.
+// YPAY creation is queued while offline. An interrupted create request is marked ambiguous to
+// prevent an automatic duplicate official document; PDF downloads and e-mail can be retried safely.
 export async function syncDocuments(queryClient) {
   if (!isDesktop || syncRunning || !navigator.onLine) return;
   const data = queryClient.getQueryData(QUERY_KEY);
@@ -84,23 +85,89 @@ export async function syncDocuments(queryClient) {
       let doc = original;
       for (let step = nextPendingStep(doc); step; step = nextPendingStep(doc)) {
         const label = DOCUMENT_TYPES[doc.type].he;
-        const html = await buildDocumentHtml(doc, appSettings);
-        const result = step === 'sign'
-          ? await window.littlemissDesktop.signDocument({
-              html,
-              filename: documentFilename(doc),
-              documentNumber: doc.number,
-              documentLabel: label,
-              docusign: {
-                integrationKey: settings.docusign_integration_key,
-                userId: settings.docusign_user_id,
-                accountId: settings.docusign_account_id,
-                environment: settings.docusign_environment,
-                signerEmail: settings.gmail_address,
-                signerName: settings.owner_name || settings.business_name,
-              },
-            })
-          : await window.littlemissDesktop.emailDocument({
+        if (step === 'ypay') {
+          let result;
+          let request;
+          try {
+            request = buildYpayDocumentRequest(doc, { invoiceType: settings.ypay_invoice_type });
+            result = await window.littlemissDesktop.createYpayDocument(request);
+          } catch (error) {
+            result = { ok: false, error: error.message || String(error), network: false };
+          }
+          if (result.ok) {
+            doc = await dataLayer.update('documents', doc.id, {
+              number: Number(result.serialNumber) || result.serialNumber,
+              ypay_doc_type: request.docType,
+              ypay_serial: String(result.serialNumber),
+              ypay_url: result.url,
+              ypay_status: 'issued',
+              ypay_pdf_status: 'pending',
+              last_error: result.downloadError || result.financialsError || '',
+              ...(result.financials || {}),
+            });
+            changed = true;
+            if (!result.downloadPending) {
+              const signed_file = await dataLayer.uploadPrivateFile(new File([result.bytes], documentFilename(doc), { type: 'application/pdf' }));
+              doc = await dataLayer.update('documents', doc.id, { signed_file, ypay_pdf_status: 'saved', last_error: result.financialsError || '' });
+            }
+          } else if (result.ambiguous) {
+            doc = await dataLayer.update('documents', doc.id, { ypay_status: 'unknown', last_error: result.error });
+            changed = true;
+            break;
+          } else if (result.network) {
+            if (doc.last_error !== result.error) {
+              doc = await dataLayer.update('documents', doc.id, { last_error: result.error || OFFLINE_NOTE });
+              changed = true;
+            }
+            return;
+          } else {
+            doc = await dataLayer.update('documents', doc.id, { ypay_status: 'failed', last_error: result.error });
+            changed = true;
+            break;
+          }
+        } else if (step === 'ypay_pdf') {
+          const result = await window.littlemissDesktop.downloadYpayDocument(doc.ypay_url);
+          if (result.ok) {
+            const signed_file = await dataLayer.uploadPrivateFile(new File([result.bytes], documentFilename(doc), { type: 'application/pdf' }));
+            doc = await dataLayer.update('documents', doc.id, { signed_file, ypay_pdf_status: 'saved', last_error: '' });
+            changed = true;
+          } else if (result.network) {
+            return;
+          } else {
+            doc = await dataLayer.update('documents', doc.id, { ypay_pdf_status: 'failed', last_error: result.error });
+            changed = true;
+            break;
+          }
+        } else if (step === 'ypay_link') {
+          const invoice = (data.documents || []).find((item) => item.id === doc.related_document_id);
+          if (!invoice?.ypay_doc_type || !invoice?.ypay_serial) {
+            if (invoice?.ypay_status === 'pending' || invoice?.ypay_status === 'unknown') break;
+            doc = await dataLayer.update('documents', doc.id, {
+              ypay_link_status: 'failed',
+              last_error: 'The related invoice has not been issued in YPAY yet.',
+            });
+            changed = true;
+            break;
+          }
+          const result = await window.littlemissDesktop.linkYpayDocuments({
+            docType: Number(invoice.ypay_doc_type),
+            serialNumber: Number(invoice.ypay_serial),
+            linkDocType: Number(doc.ypay_doc_type),
+            linkSerialNumber: Number(doc.ypay_serial),
+          });
+          if (result.ok) {
+            doc = await dataLayer.update('documents', doc.id, { ypay_link_status: 'linked', last_error: '' });
+            changed = true;
+          } else if (result.network) {
+            return;
+          } else {
+            doc = await dataLayer.update('documents', doc.id, { ypay_link_status: 'failed', last_error: result.error });
+            changed = true;
+            break;
+          }
+        } else {
+          const html = await buildDocumentHtml(doc, appSettings);
+          const result = await window.littlemissDesktop.emailDocument({
               html,
               signedFileRef: doc.signed_file,
               from: settings.gmail_address,
@@ -109,27 +176,29 @@ export async function syncDocuments(queryClient) {
               subject: applyTemplate(settings.email_subject, { type: label, number: doc.number, business: settings.business_name || settings.owner_name, customer: doc.customer?.name, total: `${doc.total.toFixed(2)} ₪` }),
               body: applyTemplate(settings.email_body, { type: label, number: doc.number, business: settings.business_name || settings.owner_name, customer: doc.customer?.name, total: `${doc.total.toFixed(2)} ₪` }),
             });
-        let patch;
-        if (result.ok && step === 'sign') {
-          const signed_file = await dataLayer.uploadPrivateFile(new File([result.bytes], documentFilename(doc), { type: 'application/pdf' }));
-          patch = { signature_status: 'signed', signed_file, last_error: '' };
-        } else if (result.ok) {
-          patch = { email_status: 'sent', sent_at: new Date().toISOString(), last_error: '' };
-        } else if (result.network) {
-          patch = { last_error: OFFLINE_NOTE };
-        } else {
-          patch = step === 'sign' ? { signature_status: 'failed', last_error: result.error } : { email_status: 'failed', last_error: result.error };
+          if (result.ok) {
+            doc = await dataLayer.update('documents', doc.id, { email_status: 'sent', sent_at: new Date().toISOString(), last_error: '' });
+            changed = true;
+          } else if (result.network) {
+            if (doc.last_error !== result.error) {
+              doc = await dataLayer.update('documents', doc.id, { last_error: result.error || OFFLINE_NOTE });
+              changed = true;
+            }
+            return;
+          } else {
+            doc = await dataLayer.update('documents', doc.id, { email_status: 'failed', last_error: result.error });
+            changed = true;
+            break;
+          }
         }
-        if (patch.last_error !== doc.last_error || result.ok || !result.network) {
-          doc = await dataLayer.update('documents', doc.id, patch);
-          changed = true;
-        }
-        if (!result.ok && result.network) return;
       }
     }
   } finally {
     syncRunning = false;
-    if (changed) await queryClient.invalidateQueries({ queryKey: QUERY_KEY });
+    if (changed) {
+      await queryClient.invalidateQueries({ queryKey: QUERY_KEY });
+      requestDocumentSync();
+    }
   }
 }
 

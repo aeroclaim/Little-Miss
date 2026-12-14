@@ -236,7 +236,7 @@ ipcMain.handle('file:read-path', async (_event, filePath) => {
 });
 
 // ---- Documents: PDF rendering, digital signature API, Gmail. Secrets never leave this process. ----
-const SECRET_NAMES = ['docusign_private_key', 'gmail_app_password'];
+const SECRET_NAMES = ['ypay_client_id', 'ypay_client_secret', 'gmail_app_password'];
 const secretsPath = () => path.join(app.getPath('userData'), 'secrets.json');
 
 async function readSecrets() {
@@ -263,18 +263,29 @@ async function writeSecret(name, value) {
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
   }
+  const encryptionAvailable = safeStorage.isEncryptionAvailable();
+  if (!encryptionAvailable) throw new Error('Secure storage is unavailable; the secret was not saved.');
+  if (encryptionAvailable) {
+    for (const existingName of Object.keys(raw)) {
+      const entry = raw[existingName];
+      if (entry?.encrypted === false && typeof entry.value === 'string') {
+        raw[existingName] = { encrypted: true, value: safeStorage.encryptString(entry.value).toString('base64') };
+      }
+    }
+  }
   if (!value) delete raw[name];
-  else if (safeStorage.isEncryptionAvailable()) raw[name] = { encrypted: true, value: safeStorage.encryptString(String(value)).toString('base64') };
-  else raw[name] = { encrypted: false, value: String(value) };
+  else raw[name] = { encrypted: true, value: safeStorage.encryptString(String(value)).toString('base64') };
   await fs.mkdir(path.dirname(secretsPath()), { recursive: true });
   await fs.writeFile(secretsPath(), JSON.stringify(raw), 'utf8');
 }
 
-ipcMain.handle('secrets:status', async () => {
+ipcMain.handle('secrets:status', async (event) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error('Unauthorized');
   const secrets = await readSecrets();
   return Object.fromEntries(SECRET_NAMES.map((name) => [name, !!secrets[name]]));
 });
-ipcMain.handle('secrets:set', async (_event, name, value) => {
+ipcMain.handle('secrets:set', async (event, name, value) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error('Unauthorized');
   await writeSecret(name, typeof value === 'string' ? value.trim() : '');
   return true;
 });
@@ -333,121 +344,145 @@ ipcMain.handle('documents:print', async (_event, html) => {
   }
 });
 
-// DocuSign: JWT Grant login, then an embedded-signing envelope that the owner signs in a window.
-const SIGN_RETURN_URL = 'https://littlemiss.invalid/docusign-return';
-const base64Url = (input) => Buffer.from(input).toString('base64url');
+const YPAY_API_BASE = 'https://ypay.co.il/api/v2/';
 
-class SignError extends Error {
-  constructor(message, network = false) {
-    super(message);
-    this.network = network;
+function ypayPdfUrl(value) {
+  const url = new URL(value);
+  if (url.protocol !== 'https:' || !/(^|\.)ypay\.co\.il$/i.test(url.hostname)) {
+    throw new Error('YPAY returned a PDF URL outside ypay.co.il.');
   }
+  return url;
 }
 
-async function docusignJson(url, options, what) {
-  const response = await fetch(url, { ...options, signal: AbortSignal.timeout(60000) });
-  if (!response.ok) {
-    const text = (await response.text()).slice(0, 400);
-    throw new SignError(`DocuSign ${what} failed (${response.status}): ${text}`, response.status >= 500);
+async function downloadYpayPdf(url) {
+  const target = ypayPdfUrl(url);
+  const response = await fetch(target, { signal: AbortSignal.timeout(60000), redirect: 'error' });
+  if (!response.ok) throw new Error(`Could not download the YPAY PDF (${response.status}).`);
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (bytes.length < 5 || bytes.subarray(0, 5).toString() !== '%PDF-') {
+    throw new Error('YPAY PDF download did not return a PDF file.');
   }
-  return response;
+  return bytes;
 }
 
-async function docusignLogin({ integrationKey, userId, accountId, environment }, privateKey) {
-  const authHost = environment === 'production' ? 'account.docusign.com' : 'account-d.docusign.com';
-  const now = Math.floor(Date.now() / 1000);
-  const unsigned = `${base64Url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }))}.${base64Url(JSON.stringify({ iss: integrationKey, sub: userId, aud: authHost, iat: now, exp: now + 3600, scope: 'signature impersonation' }))}`;
-  let signature;
+ipcMain.handle('documents:ypay-create', async (event, { payload }) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error('Unauthorized');
+  const { ypay_client_id: clientId, ypay_client_secret: clientSecret } = await readSecrets();
+  if (!clientId || !clientSecret) return { ok: false, network: false, error: 'Save the YPAY client ID and client secret in Document settings first.' };
+  let tokenResponse;
   try {
-    signature = crypto.sign('RSA-SHA256', Buffer.from(unsigned), privateKey).toString('base64url');
-  } catch {
-    throw new SignError('The DocuSign private key is not a valid RSA key (PEM).');
+    tokenResponse = await fetch(`${YPAY_API_BASE}accessToken`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ client_id: clientId, client_secret: clientSecret }),
+      signal: AbortSignal.timeout(60000),
+    });
+  } catch (error) {
+    return { ...failure(error), ambiguous: false };
   }
-  const tokenResponse = await fetch(`https://${authHost}/oauth/token`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: `${unsigned}.${signature}` }),
-    signal: AbortSignal.timeout(60000),
-  });
   if (!tokenResponse.ok) {
     const body = await tokenResponse.json().catch(() => ({}));
-    if (body.error === 'consent_required') {
-      const consent = `https://${authHost}/oauth/auth?response_type=code&scope=signature%20impersonation&client_id=${encodeURIComponent(integrationKey)}&redirect_uri=${encodeURIComponent('https://developers.docusign.com/platform/auth/consent')}`;
-      throw new SignError(`DocuSign consent is required. Open this link once while logged in to DocuSign and click Accept: ${consent}`);
+    return { ok: false, network: tokenResponse.status >= 500, ambiguous: false, error: `YPAY authentication failed (${body.responseCode || tokenResponse.status}): ${body.message || 'Check credentials and environment.'}` };
+  }
+  let tokenBody;
+  try {
+    tokenBody = await tokenResponse.json();
+  } catch {
+    return { ok: false, network: false, ambiguous: false, error: 'YPAY authentication returned an invalid response.' };
+  }
+  const token = tokenBody.access_token;
+  if (!token) return { ok: false, network: false, ambiguous: false, error: 'YPAY authentication response did not include an access token.' };
+  let response;
+  try {
+    response = await fetch(`${YPAY_API_BASE}document`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(60000),
+    });
+  } catch (error) {
+    return { ok: false, network: false, ambiguous: true, error: `YPAY may have received this document request. Check the YPAY account before retrying to avoid issuing a duplicate. (${error.message || String(error)})` };
+  }
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok || result.responseCode !== 1 || !result.serialNumber || !result.url) {
+    const ambiguous = response.ok || response.status >= 500;
+    return {
+      ok: false, network: ambiguous, ambiguous,
+      error: `YPAY document creation failed (${result.responseCode || response.status}): ${result.message || 'Unexpected response.'}`,
+    };
+  }
+  let financials = {};
+  let financialsError = '';
+  try {
+    const dataResponse = await fetch(`${YPAY_API_BASE}document/getData`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ docType: payload.docType, serialNumber: result.serialNumber }),
+      signal: AbortSignal.timeout(60000),
+    });
+    if (dataResponse.ok) {
+      const official = await dataResponse.json();
+      financials = {
+        ...(official.totalBefore != null && official.totalBefore !== '' && Number.isFinite(Number(official.totalBefore)) ? { subtotal: Number(official.totalBefore) } : {}),
+        ...(official.vat != null && official.vat !== '' && Number.isFinite(Number(official.vat)) ? { vat_amount: Number(official.vat) } : {}),
+        ...(official.total != null && official.total !== '' && Number.isFinite(Number(official.total)) ? { total: Number(official.total) } : {}),
+      };
+    } else {
+      financialsError = `YPAY issued the document, but financial reconciliation failed (${dataResponse.status}).`;
     }
-    throw new SignError(`DocuSign login failed (${tokenResponse.status}): ${body.error || ''} ${body.error_description || ''}`.trim(), tokenResponse.status >= 500);
+  } catch (error) {
+    financialsError = `YPAY issued the document, but financial reconciliation failed: ${error.message || String(error)}`;
+  }
+  try {
+    const bytes = await downloadYpayPdf(result.url);
+    return { ok: true, serialNumber: String(result.serialNumber), url: result.url, bytes, financials, financialsError };
+  } catch (error) {
+    return { ok: true, serialNumber: String(result.serialNumber), url: result.url, downloadPending: true, downloadError: error.message, financials, financialsError };
+  }
+});
+
+ipcMain.handle('documents:ypay-download', async (event, url) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error('Unauthorized');
+  try {
+    return { ok: true, bytes: await downloadYpayPdf(url) };
+  } catch (error) {
+    return failure(error);
+  }
+});
+
+ipcMain.handle('documents:ypay-link', async (event, payload) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error('Unauthorized');
+  const { ypay_client_id: clientId, ypay_client_secret: clientSecret } = await readSecrets();
+  if (!clientId || !clientSecret) return { ok: false, network: false, error: 'Save the YPAY client ID and client secret in Document settings first.' };
+  let tokenResponse;
+  try {
+    tokenResponse = await fetch(`${YPAY_API_BASE}accessToken`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ client_id: clientId, client_secret: clientSecret }),
+      signal: AbortSignal.timeout(60000),
+    });
+  } catch (error) {
+    return failure(error);
+  }
+  if (!tokenResponse.ok) {
+    const body = await tokenResponse.json().catch(() => ({}));
+    return { ok: false, network: tokenResponse.status >= 500, error: `YPAY authentication failed (${body.responseCode || tokenResponse.status}): ${body.message || 'Check credentials.'}` };
   }
   const { access_token: token } = await tokenResponse.json();
-  const info = await (await docusignJson(`https://${authHost}/oauth/userinfo`, { headers: { Authorization: `Bearer ${token}` } }, 'account lookup')).json();
-  const account = (info.accounts || []).find((entry) => entry.account_id === accountId);
-  if (!account) throw new SignError('The DocuSign API Account ID does not belong to this user.');
-  return { token, base: `${account.base_uri}/restapi/v2.1/accounts/${accountId}` };
-}
-
-function collectSigningResult(url) {
-  return new Promise((resolve) => {
-    const win = new BrowserWindow({
-      width: 1100, height: 850, title: 'DocuSign', autoHideMenuBar: true, parent: mainWindow || undefined, modal: !!mainWindow,
-      webPreferences: { partition: 'docusign-signing', sandbox: true, nodeIntegration: false, contextIsolation: true },
-    });
-    let done = false;
-    const finish = (value) => {
-      if (done) return;
-      done = true;
-      resolve(value);
-      if (!win.isDestroyed()) win.destroy();
-    };
-    const intercept = (event, target) => {
-      if (!target.startsWith(SIGN_RETURN_URL)) return;
-      event.preventDefault();
-      finish(new URL(target).searchParams.get('event') || 'unknown');
-    };
-    win.webContents.on('will-redirect', intercept);
-    win.webContents.on('will-navigate', intercept);
-    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    win.on('closed', () => finish('closed'));
-    win.loadURL(url).catch(() => finish('load_failed'));
-  });
-}
-
-ipcMain.handle('documents:sign', async (_event, { html, filename, documentNumber, documentLabel, docusign }) => {
   try {
-    const { docusign_private_key: privateKey } = await readSecrets();
-    const { integrationKey, userId, accountId, signerEmail, signerName } = docusign || {};
-    if (!integrationKey || !userId || !accountId || !privateKey) return { ok: false, network: false, error: 'DocuSign is not configured (integration key, user ID, account ID and private key).' };
-    if (!signerEmail) return { ok: false, network: false, error: 'Set the signer e-mail (the Gmail address) in the document settings.' };
-    const pdf = Buffer.from(await renderPdf(html));
-    const { token, base } = await docusignLogin(docusign, privateKey);
-    const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
-    const signer = { email: signerEmail, name: signerName || signerEmail, recipientId: '1', clientUserId: '1000' };
-    const envelope = await (await docusignJson(`${base}/envelopes`, {
+    const response = await fetch(`${YPAY_API_BASE}document/link`, {
       method: 'POST',
-      headers,
-      body: JSON.stringify({
-        emailSubject: `${documentLabel} ${documentNumber}`,
-        status: 'sent',
-        documents: [{ documentBase64: pdf.toString('base64'), name: filename, fileExtension: 'pdf', documentId: '1' }],
-        recipients: {
-          signers: [{
-            ...signer,
-            tabs: { signHereTabs: [{ anchorString: '/lmsign/', anchorUnits: 'pixels', anchorXOffset: '-40', anchorYOffset: '-10', documentId: '1' }] },
-          }],
-        },
-      }),
-    }, 'envelope creation')).json();
-    const view = await (await docusignJson(`${base}/envelopes/${envelope.envelopeId}/views/recipient`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ returnUrl: SIGN_RETURN_URL, authenticationMethod: 'none', email: signer.email, userName: signer.name, clientUserId: signer.clientUserId }),
-    }, 'signing session')).json();
-    const outcome = await collectSigningResult(view.url);
-    if (outcome !== 'signing_complete') {
-      return { ok: false, network: false, error: outcome === 'closed' ? 'Signing was cancelled.' : `Signing was not completed (${outcome}).` };
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(60000),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || result.responseCode !== 1) {
+      return { ok: false, network: response.status >= 500, error: `YPAY could not link the receipt (${result.responseCode || response.status}): ${result.message || 'Unexpected response.'}` };
     }
-    const signed = await docusignJson(`${base}/envelopes/${envelope.envelopeId}/documents/combined`, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/pdf' } }, 'signed document download');
-    return { ok: true, bytes: Buffer.from(await signed.arrayBuffer()) };
+    return { ok: true };
   } catch (error) {
-    if (error instanceof SignError) return { ok: false, network: error.network, error: error.message };
     return failure(error);
   }
 });
